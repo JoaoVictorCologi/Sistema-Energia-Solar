@@ -23,7 +23,13 @@ export function useAcao() {
   return { executar, ocupado, erro, setErro };
 }
 
-// Mensagem para o aviso geral: existe apenas quando nenhum campo exibe o problema.
-export function mensagemGeral(erro: ErroDaApi | null): string | null {
-  return erro && Object.keys(erro.campos).length === 0 ? erro.message : null;
+// Mensagem para o aviso geral: a da API, quando ela não aponta campo, ou a dos campos que a tela não mostra junto do próprio campo.
+// `exibidos` lista os campos mostrados na tela; um nome vale também para os filhos ('telhado' cobre 'telhado.areaM2').
+// Assim nenhum erro some: um campo que a tela não tem, como `itens` (produto inativo no orçamento), vai para o aviso.
+export function mensagemGeral(erro: ErroDaApi | null, exibidos: readonly string[] = []): string | null {
+  if (!erro) return null;
+  const campos = Object.entries(erro.campos);
+  if (campos.length === 0) return erro.message;
+  const soltos = campos.filter(([chave]) => !exibidos.some((campo) => chave === campo || chave.startsWith(`${campo}.`)));
+  return soltos.length === 0 ? null : [...new Set(soltos.map(([, mensagem]) => mensagem))].join(' ');
 }

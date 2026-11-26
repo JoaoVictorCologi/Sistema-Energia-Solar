@@ -1,4 +1,5 @@
 import type { HorasDeSol, Inclinacao, LocalDoCep, Orientacao, PedidoDeSimulacao, PerfilDeConsumo, Simulacao, Subgrupo, TipoDePagamento, TipoDeTelhado, TipoLigacao } from '../../services/api.ts';
+import { mesesPossiveisDaConta } from '../../utils/meses.ts';
 import { lerNumero, lerNumeroOpcional } from '../../utils/numeros.ts';
 
 // Dados do formulário do simulador: o que foi digitado, a conferência dos campos e o corpo enviado à API.
@@ -13,11 +14,14 @@ export interface DadosDaSimulacao {
   distribuidora: string;
   subgrupo: Subgrupo;
   tipoLigacao: TipoLigacao | '';
-  // O mesmo número é o consumo do cálculo e o kWh da conta: o cliente o informa uma única vez.
+  // O mesmo número é o consumo do cálculo, o kWh da conta e o primeiro mês do histórico: o cliente o informa uma única vez.
   consumo: string;
   valorDaConta: string;
   iluminacao: string;
-  meses: string[];
+  // Mês da conta de luz, 'AAAA-MM': o mais recente do histórico de 12 meses.
+  mesDaConta: string;
+  // Os 11 meses antes do da conta, na ordem do histórico impresso nela: do mais recente para o mais antigo.
+  mesesAnteriores: string[];
   perfil: Resposta<PerfilDeConsumo>;
   aumento: string;
   horasDeSol: Resposta<HorasDeSol>;
@@ -31,9 +35,17 @@ export interface DadosDaSimulacao {
 }
 
 export const DADOS_VAZIOS: DadosDaSimulacao = {
-  cep: '', distribuidora: '', subgrupo: 'B1', tipoLigacao: '', consumo: '', valorDaConta: '', iluminacao: '', meses: Array.from({ length: 12 }, () => ''),
+  cep: '', distribuidora: '', subgrupo: 'B1', tipoLigacao: '', consumo: '', valorDaConta: '', iluminacao: '', mesDaConta: '', mesesAnteriores: Array.from({ length: 11 }, () => ''),
   perfil: '', aumento: '', horasDeSol: '', orientacao: '', inclinacao: '', tipoDeTelhado: '', area: '', jaTemSolar: '', protocoloEm: '', pagamento: '',
 };
+
+// Desistir do histórico apaga também os meses anteriores: campos escondidos nunca podem barrar o envio.
+export const SEM_HISTORICO: Pick<DadosDaSimulacao, 'mesDaConta' | 'mesesAnteriores'> = { mesDaConta: '', mesesAnteriores: DADOS_VAZIOS.mesesAnteriores };
+
+// Respostas revisadas depois que o mês da conta saiu do prazo da API: o histórico daquela conta não vale mais e volta vazio.
+export function descartarHistoricoForaDoPrazo(dados: DadosDaSimulacao): DadosDaSimulacao {
+  return mesesPossiveisDaConta().includes(dados.mesDaConta) ? dados : { ...dados, ...SEM_HISTORICO };
+}
 
 // Trafega no estado do histórico entre o formulário e o resultado, para o cliente poder voltar e corrigir uma resposta.
 export interface EstadoDoResultado {
@@ -57,27 +69,42 @@ function conferirImovel({ cep, distribuidora }: DadosDaSimulacao, local: LocalDo
   return erros;
 }
 
-function conferirConta({ tipoLigacao, consumo, valorDaConta, iluminacao }: DadosDaSimulacao): ErrosDaSimulacao {
+// Com os 12 meses, a média deles é o consumo: o mês da conta pode ter sido zero (casa vazia, por exemplo).
+const historicoCompleto = ({ mesDaConta, mesesAnteriores }: DadosDaSimulacao) =>
+  mesesPossiveisDaConta().includes(mesDaConta) && mesesAnteriores.every((mes) => mes.trim() !== '');
+
+function conferirConsumo(dados: DadosDaSimulacao, valor: number | undefined): string | undefined {
+  const kwh = lerNumero(dados.consumo);
+  if (dados.consumo.trim() === '' || Number.isNaN(kwh)) return 'Informe o consumo em kWh (só números).';
+  if (kwh > 20_000) return 'O simulador aceita até 20.000 kWh por mês.';
+  if (kwh >= 1 || (kwh === 0 && historicoCompleto(dados) && valor === undefined)) return undefined;
+  return valor === undefined ? 'Informe pelo menos 1 kWh.' : 'Com o valor da conta, informe o consumo dela: pelo menos 1 kWh.';
+}
+
+function conferirConta(dados: DadosDaSimulacao): ErrosDaSimulacao {
   const erros: ErrosDaSimulacao = {};
-  if (!tipoLigacao) erros.tipoLigacao = 'Selecione o tipo de ligação.';
-  const kwh = lerNumero(consumo);
-  if (!(kwh >= 1)) erros.consumoMedioKwh = 'Informe o consumo em kWh (só números).';
-  else if (kwh > 20_000) erros.consumoMedioKwh = 'O simulador aceita até 20.000 kWh por mês.';
-  const valor = lerNumeroOpcional(valorDaConta);
-  const publica = lerNumeroOpcional(iluminacao);
+  if (!dados.tipoLigacao) erros.tipoLigacao = 'Selecione o tipo de ligação.';
+  const valor = lerNumeroOpcional(dados.valorDaConta);
+  const publica = lerNumeroOpcional(dados.iluminacao);
+  const consumo = conferirConsumo(dados, valor);
+  if (consumo) erros.consumoMedioKwh = consumo;
   if (valor !== undefined && !(valor >= 1 && valor <= 1_000_000)) erros['conta.valorReais'] = 'Informe o valor da conta em reais.';
   if (valor === undefined && publica !== undefined) erros['conta.valorReais'] = 'Para descontar a iluminação pública, informe o valor da conta.';
-  if (valor !== undefined && publica !== undefined && !(publica >= 0 && publica < valor)) erros['conta.iluminacaoPublicaReais'] = 'A iluminação pública não pode passar do valor da conta.';
+  if (publica !== undefined && !(publica >= 0 && publica <= 10_000)) erros['conta.iluminacaoPublicaReais'] = 'Informe a iluminação pública em reais, até R$ 10.000.';
+  else if (valor !== undefined && publica !== undefined && !(publica < valor)) erros['conta.iluminacaoPublicaReais'] = 'A iluminação pública não pode passar do valor da conta.';
   return erros;
 }
 
-function conferirHistorico({ meses }: DadosDaSimulacao): ErrosDaSimulacao {
-  const preenchidos = meses.filter((mes) => mes.trim() !== '');
+// Sem nenhum mês anterior preenchido, não há histórico: o mês da conta sozinho não vai para a API.
+function conferirHistorico({ consumo, mesDaConta, mesesAnteriores }: DadosDaSimulacao): ErrosDaSimulacao {
+  const preenchidos = mesesAnteriores.filter((mes) => mes.trim() !== '');
   if (preenchidos.length === 0) return {};
-  if (preenchidos.length < 12) return { consumoMensalKwh: `Faltam ${12 - preenchidos.length} mês(es). Preencha os 12 ou deixe todos em branco.` };
-  const numeros = meses.map(lerNumero);
-  if (numeros.some((mes) => !(mes >= 0 && mes <= 20_000))) return { consumoMensalKwh: 'Cada mês precisa ficar entre 0 e 20.000 kWh.' };
-  if (numeros.reduce((soma, mes) => soma + mes, 0) < 12) return { consumoMensalKwh: 'A média dos 12 meses precisa ser de pelo menos 1 kWh.' };
+  if (!mesesPossiveisDaConta().includes(mesDaConta)) return { 'historicoDeConsumo.mesMaisRecente': 'Escolha o mês da sua conta de luz.' };
+  const faltam = mesesAnteriores.length - preenchidos.length;
+  if (faltam > 0) return { 'historicoDeConsumo.kwh': `Faltam ${faltam} mês(es). Preencha os 12 ou deixe os anteriores em branco.` };
+  const numeros = mesesAnteriores.map(lerNumero);
+  if (numeros.some((mes) => !(mes >= 0 && mes <= 20_000))) return { 'historicoDeConsumo.kwh': 'Cada mês precisa ficar entre 0 e 20.000 kWh.' };
+  if (numeros.reduce((soma, mes) => soma + mes, lerNumero(consumo)) < 12) return { 'historicoDeConsumo.kwh': 'A média dos 12 meses precisa ser de pelo menos 1 kWh.' };
   return {};
 }
 
@@ -86,10 +113,18 @@ const faixaInvalida = (texto: string, minimo: number, maximo: number) => {
   return valor !== undefined && !(valor >= minimo && valor <= maximo);
 };
 
+// Superfície plana não tem direção: a orientação acompanha a inclinação plana, e sair do plano pede a direção de novo.
+export function mudancaDaInclinacao(inclinacao: DadosDaSimulacao['inclinacao'], { orientacao }: DadosDaSimulacao): Partial<DadosDaSimulacao> {
+  if (inclinacao === 'plano') return { inclinacao, orientacao: 'plano' };
+  return { inclinacao, ...(orientacao === 'plano' && { orientacao: '' }) };
+}
+
 function conferirFaixasEData({ aumento, area, jaTemSolar, protocoloEm }: DadosDaSimulacao): ErrosDaSimulacao {
   return {
     ...(faixaInvalida(aumento, 0, 5_000) && { aumentoPrevistoKwh: 'Informe um aumento de 0 a 5.000 kWh por mês.' }),
     ...(faixaInvalida(area, 1, 10_000) && { 'telhado.areaM2': 'Informe a área entre 1 e 10.000 m².' }),
+    // Sem a data, o pedido iria sem `solarExistente`, e a equipe perderia o aviso de ampliação.
+    ...(jaTemSolar === 'sim' && !protocoloEm && { 'solarExistente.protocoloEm': 'Informe a data do pedido de ligação. Se não lembrar o dia, uma data aproximada serve.' }),
     ...(jaTemSolar === 'sim' && protocoloEm > hojeEmSaoPaulo() && { 'solarExistente.protocoloEm': 'A data não pode estar no futuro.' }),
   };
 }
@@ -113,6 +148,12 @@ export function conferirDados(dados: DadosDaSimulacao, local: LocalDoCep | null,
   };
 }
 
+// Na ordem da conta, como a API recebe: o consumo da conta e, depois dele, os 11 meses anteriores.
+function montarHistorico({ consumo, mesDaConta, mesesAnteriores }: DadosDaSimulacao): PedidoDeSimulacao['historicoDeConsumo'] {
+  if (mesesAnteriores.some((mes) => mes.trim() === '')) return undefined;
+  return { mesMaisRecente: mesDaConta, kwh: [lerNumero(consumo), ...mesesAnteriores.map(lerNumero)] };
+}
+
 function respondida<Valor extends string>(resposta: Resposta<Valor>): Valor | undefined {
   return resposta === '' || resposta === NAO_SEI ? undefined : resposta;
 }
@@ -132,25 +173,38 @@ function montarConta(dados: DadosDaSimulacao): PedidoDeSimulacao['conta'] {
   const valorReais = lerNumeroOpcional(dados.valorDaConta);
   if (valorReais === undefined) return undefined;
   const iluminacao = lerNumeroOpcional(dados.iluminacao);
-  return { valorReais, consumoKwh: lerNumero(dados.consumo), ...(iluminacao !== undefined && { iluminacaoPublicaReais: iluminacao }) };
+  return {
+    valorReais, consumoKwh: lerNumero(dados.consumo), ...(iluminacao !== undefined && { iluminacaoPublicaReais: iluminacao }),
+    ...(mesesPossiveisDaConta().includes(dados.mesDaConta) && { mesReferencia: dados.mesDaConta }),
+  };
 }
 
 // Apenas o que foi respondido vai para a API: "não sei" e campos em branco mantêm o valor típico no cálculo.
 export function montarPedido(dados: DadosDaSimulacao): PedidoDeSimulacao {
   if (!dados.tipoLigacao) throw new Error('Tipo de ligação sem conferência.');
   const conta = montarConta(dados);
+  const historicoDeConsumo = montarHistorico(dados);
   const telhado = montarTelhado(dados);
   const perfilDeConsumo = respondida(dados.perfil);
   const pagamentoPreferido = respondida(dados.pagamento);
   return {
-    cep: somenteNumeros(dados.cep), tipoLigacao: dados.tipoLigacao, subgrupo: dados.subgrupo, consumoMedioKwh: lerNumero(dados.consumo),
+    cep: somenteNumeros(dados.cep), tipoLigacao: dados.tipoLigacao, subgrupo: dados.subgrupo,
+    // Com os 12 meses, a média deles é o consumo: o mês da conta já vai dentro do histórico.
+    ...(!historicoDeConsumo && { consumoMedioKwh: lerNumero(dados.consumo) }),
     ...(dados.distribuidora && { distribuidora: dados.distribuidora }),
     ...(conta && { conta }),
-    ...(dados.meses.every((mes) => mes.trim() !== '') && { consumoMensalKwh: dados.meses.map(lerNumero) }),
+    ...(historicoDeConsumo && { historicoDeConsumo }),
     ...(perfilDeConsumo && { perfilDeConsumo }),
     ...(telhado && { telhado }),
     ...(dados.jaTemSolar === 'sim' && dados.protocoloEm && { solarExistente: { protocoloEm: dados.protocoloEm } }),
     ...(dados.aumento.trim() && { aumentoPrevistoKwh: lerNumero(dados.aumento) }),
     ...(pagamentoPreferido && { pagamentoPreferido }),
   };
+}
+
+// O que só quem mora na casa sabe: a conta, o consumo de cada mês, o horário de uso e o sol no telhado.
+// Sem alguma dessas respostas, o cálculo usa valores típicos e fica menos preciso.
+export function faltamDadosDaCasa(dados: DadosDaSimulacao): boolean {
+  const telhado = [dados.horasDeSol, dados.orientacao, dados.inclinacao].some((resposta) => respondida(resposta));
+  return !montarConta(dados) || !montarHistorico(dados) || !respondida(dados.perfil) || !telhado;
 }

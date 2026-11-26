@@ -60,11 +60,15 @@ function separarVencidos(lotes: LoteDeCredito[], mes: number, validade: number):
   return { validos, vencidos: kwh(Decimal.sum(ZERO, ...vencidos.map((lote) => lote.energia))) };
 }
 
-// GD II (art. 16 e 27): abaixo do consumo mínimo não compensa nada. GD I: compensa só o que passa do mínimo.
+// GD II (Lei 14.300, art. 16; REN 1.000, art. 655-I): a compensação para quando a fatura chega ao custo de
+// disponibilidade. Cada kWh compensado tira da fatura a tarifa cheia menos o Fio B; o resto fica como crédito.
+// GD I: compensa só o que passa do consumo mínimo.
 function energiaACompensar(entrada: EntradaDeCompensacao, disponivel: Decimal): Kwh {
-  const { consumoDaRede, consumoMinimo } = entrada;
+  const { consumoDaRede, consumoMinimo, tarifaCheia, cobrancaFioB } = entrada;
   if (entrada.regime === 'GD_I') return kwh(Decimal.min(disponivel, Decimal.max(0, consumoDaRede.minus(consumoMinimo))));
-  return kwh(consumoDaRede.gte(consumoMinimo) ? Decimal.min(disponivel, consumoDaRede) : ZERO);
+  const reducaoPorKwh = tarifaCheia.minus(cobrancaFioB);
+  const ateOMinimo = reducaoPorKwh.gt(0) ? consumoDaRede.minus(consumoMinimo).times(tarifaCheia).div(reducaoPorKwh) : consumoDaRede;
+  return kwh(Decimal.max(ZERO, Decimal.min(disponivel, consumoDaRede, ateOMinimo)));
 }
 
 // A injeção do próprio mês compensa primeiro; a sobra vira lote novo. Depois, os lotes do mais antigo ao mais novo.
@@ -91,9 +95,10 @@ function faturar(entrada: EntradaDeCompensacao, compensada: Kwh): { faturaComSol
   if (entrada.regime === 'GD_I') {
     return { faturaComSolar: reais(Decimal.max(consumoDaRede.minus(compensada), consumoMinimo).times(tarifaCheia)), parcelaFioB: reais(ZERO) };
   }
-  if (consumoDaRede.lt(consumoMinimo)) return { faturaComSolar: reais(consumoMinimo.times(tarifaCheia)), parcelaFioB: reais(ZERO) };
+  // O maior valor entre o custo de disponibilidade e o consumo líquido mais o Fio B da energia compensada.
   const parcelaFioB = reais(compensada.times(entrada.cobrancaFioB));
-  return { faturaComSolar: reais(consumoDaRede.minus(compensada).times(tarifaCheia).plus(parcelaFioB)), parcelaFioB };
+  const faturado = consumoDaRede.minus(compensada).times(tarifaCheia).plus(parcelaFioB);
+  return { faturaComSolar: reais(Decimal.max(faturado, consumoMinimo.times(tarifaCheia))), parcelaFioB };
 }
 
 // A partir do consumo da rede e da injeção medidos (é o que a conta de luz mostra).

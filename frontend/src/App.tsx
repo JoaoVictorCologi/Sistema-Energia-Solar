@@ -1,21 +1,10 @@
 // Declaração de todas as rotas da aplicação: site público, simulador e área restrita.
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, ScrollRestoration, type RouteObject } from 'react-router';
+import { ErroDaPagina } from './components/ErroDaPagina.tsx';
 import { LayoutPublico } from './components/publico/LayoutPublico.tsx';
 import { RotaDoNivel, RotaProtegida } from './components/RotaProtegida.tsx';
 import { AuthProvider } from './contexts/AuthContext.tsx';
 import { rotasAdminDosModulos, rotasPublicasDosModulos, type RotaDeModulo } from './modulos/index.ts';
-import { Clientes } from './pages/admin/Clientes.tsx';
-import { Configuracoes } from './pages/admin/Configuracoes.tsx';
-import { DetalheDoCliente } from './pages/admin/DetalheDoCliente.tsx';
-import { Equipamentos } from './pages/admin/Equipamentos.tsx';
-import { Importacoes } from './pages/admin/Importacoes.tsx';
-import { LayoutAdmin } from './pages/admin/LayoutAdmin.tsx';
-import { Login } from './pages/admin/Login.tsx';
-import { NaoEncontradaAdmin } from './pages/admin/NaoEncontradaAdmin.tsx';
-import { Painel } from './pages/admin/Painel.tsx';
-import { Propostas } from './pages/admin/Propostas.tsx';
-import { Simulacoes } from './pages/admin/Simulacoes.tsx';
-import { Usuarios } from './pages/admin/Usuarios.tsx';
 import { DetalheSolucao } from './pages/publico/DetalheSolucao.tsx';
 import { Metodologia } from './pages/publico/Metodologia.tsx';
 import { NaoEncontrada } from './pages/publico/NaoEncontrada.tsx';
@@ -51,23 +40,28 @@ const rotasPublicas: RouteObject[] = [
   { path: '*', element: <NaoEncontrada /> },
 ];
 
-// Telas da equipe mantidas pelo núcleo. O acesso a cada grupo segue o nível exigido do papel.
+// Telas da equipe mantidas pelo núcleo, todas sob demanda: o código da área restrita não entra no carregamento do site público.
+// O acesso a cada grupo segue o nível exigido do papel. A limpeza de simulações não é uma rota: fica na própria lista.
 const telasDoNucleo: RouteObject[] = [
-  { path: 'clientes', element: <Clientes /> },
-  { path: 'clientes/:id', element: <DetalheDoCliente /> },
-  { path: 'simulacoes', element: <Simulacoes /> },
-  { path: 'propostas', element: <Propostas /> },
-  // Rota sob demanda, pelo mesmo motivo do resultado da simulação: contém gráfico.
+  { path: 'clientes', lazy: async () => ({ Component: (await import('./pages/admin/Clientes.tsx')).Clientes }) },
+  { path: 'clientes/:id', lazy: async () => ({ Component: (await import('./pages/admin/DetalheDoCliente.tsx')).DetalheDoCliente }) },
+  { path: 'simulacoes', lazy: async () => ({ Component: (await import('./pages/admin/Simulacoes.tsx')).Simulacoes }) },
+  { path: 'simulacoes/:codigo', lazy: async () => ({ Component: (await import('./pages/admin/DetalheDaSimulacao.tsx')).DetalheDaSimulacao }) },
+  { path: 'minha-conta', lazy: async () => ({ Component: (await import('./pages/admin/MinhaConta.tsx')).MinhaConta }) },
+  { path: 'propostas', lazy: async () => ({ Component: (await import('./pages/admin/Propostas.tsx')).Propostas }) },
   { path: 'propostas/:id', lazy: async () => ({ Component: (await import('./pages/admin/DetalheDaProposta.tsx')).DetalheDaProposta }) },
   {
     element: <RotaDoNivel nivel="gestao" />,
     children: [
-      { path: 'equipamentos', element: <Equipamentos /> },
-      { path: 'configuracoes', element: <Configuracoes /> },
-      { path: 'usuarios', element: <Usuarios /> },
+      { path: 'produtos', lazy: async () => ({ Component: (await import('./pages/admin/Produtos.tsx')).Produtos }) },
+      { path: 'kits', lazy: async () => ({ Component: (await import('./pages/admin/Kits.tsx')).Kits }) },
+      { path: 'kits/:id', lazy: async () => ({ Component: (await import('./pages/admin/DetalheDoKit.tsx')).DetalheDoKit }) },
+      { path: 'mercadologico', lazy: async () => ({ Component: (await import('./pages/admin/Mercadologico.tsx')).Mercadologico }) },
+      { path: 'configuracoes', lazy: async () => ({ Component: (await import('./pages/admin/Configuracoes.tsx')).Configuracoes }) },
+      { path: 'usuarios', lazy: async () => ({ Component: (await import('./pages/admin/Usuarios.tsx')).Usuarios }) },
     ],
   },
-  { element: <RotaDoNivel nivel="admin" />, children: [{ path: 'importacoes', element: <Importacoes /> }] },
+  { element: <RotaDoNivel nivel="admin" />, children: [{ path: 'importacoes', lazy: async () => ({ Component: (await import('./pages/admin/Importacoes.tsx')).Importacoes }) }] },
 ];
 
 // O AuthProvider envolve apenas a área restrita, para as páginas públicas não consultarem /api/auth/me.
@@ -75,16 +69,16 @@ const rotasDoAdmin: RouteObject = {
   path: '/admin',
   element: <AuthProvider><Outlet /></AuthProvider>,
   children: [
-    { path: 'login', element: <Login /> },
+    { path: 'login', lazy: async () => ({ Component: (await import('./pages/admin/Login.tsx')).Login }) },
     {
       element: <RotaProtegida />,
       children: [{
-        element: <LayoutAdmin />,
+        lazy: async () => ({ Component: (await import('./pages/admin/LayoutAdmin.tsx')).LayoutAdmin }),
         children: [
-          { index: true, element: <Painel /> },
+          { index: true, lazy: async () => ({ Component: (await import('./pages/admin/Painel.tsx')).Painel }) },
           ...telasDoNucleo,
           ...rotasAdminDosModulos.map(comoRota),
-          { path: '*', element: <NaoEncontradaAdmin /> },
+          { path: '*', lazy: async () => ({ Component: (await import('./pages/admin/NaoEncontradaAdmin.tsx')).NaoEncontradaAdmin }) },
         ],
       }],
     },
@@ -107,7 +101,8 @@ function Raiz() {
 
 const roteador = createBrowserRouter([
   // HydrateFallback: exibido enquanto o código de uma rota sob demanda é carregado pela primeira vez.
-  { element: <Raiz />, HydrateFallback: CarregandoPagina, children: [{ element: <LayoutPublico />, children: rotasPublicas }, rotasDoAdmin] },
+  // errorElement: qualquer falha ao montar uma tela ou ao baixar o código dela mostra uma página em português, com o caminho de volta.
+  { element: <Raiz />, errorElement: <ErroDaPagina />, HydrateFallback: CarregandoPagina, children: [{ element: <LayoutPublico />, children: rotasPublicas }, rotasDoAdmin] },
 ]);
 
 export function App() {

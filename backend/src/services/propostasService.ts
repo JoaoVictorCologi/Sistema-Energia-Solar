@@ -5,14 +5,17 @@ import { z } from 'zod';
 import { ErroHttp } from '../middlewares/erros.ts';
 import { buscarClientePorId } from '../repositories/clientesRepository.ts';
 import { buscarFormaDePagamento } from '../repositories/configuracoesRepository.ts';
+import { buscarEquipamento, type EquipamentoDoCatalogo } from '../repositories/equipamentosRepository.ts';
 import {
   alterarRascunho, atualizarStatusDaProposta, buscarProposta, criarRascunho, excluirRascunho, listarEventos, listarPropostas, listarVersoes,
-  type MudancaNoRascunho, type NovoAjuste, type PropostaGravada,
+  type EscolhasDaProposta, type MudancaNoRascunho, type NovoAjuste, type PropostaGravada,
 } from '../repositories/propostasRepository.ts';
 import { buscarSimulacaoPorCodigo, buscarSimulacaoPorId, type SimulacaoGravada } from '../repositories/simulacoesRepository.ts';
 import type { ModoDoAjuste, StatusDaProposta, TipoDeAjuste } from '../tipos/tabelas.ts';
 import { hojeEmSaoPaulo, somarDias } from '../utils/datas.ts';
-import { montarOrcamento, type ContextoDaProposta } from './orcamentoCalculo.ts';
+import { carregarKitDoOrcamento } from './kitsService.ts';
+import { departamentosPorCategoria } from './mercadologicoService.ts';
+import { itensDoKit, lerRevisao, montarOrcamento, type ContextoDaProposta } from './orcamentoCalculo.ts';
 import { buscarReferencias } from './simulacaoService.ts';
 
 // Simulações anteriores à cobertura nacional não gravavam a distribuidora: eram todas da CPFL Santa Cruz.
@@ -26,8 +29,8 @@ const esquemaPedidoGravado = z.object({
   subgrupo: z.enum(['B1', 'B2', 'B3']),
   consumoMedioKwh: decimalGravado,
   distribuidora: z.object({ cnpj: z.string(), sigla: z.string() }).default(DISTRIBUIDORA_DAS_SIMULACOES_ANTIGAS),
-  conta: z.object({ valorReais: decimalGravado, consumoKwh: decimalGravado, iluminacaoPublicaReais: decimalGravado.optional() }).optional(),
-  consumoMensalKwh: z.array(decimalGravado).optional(),
+  conta: z.object({ valorReais: decimalGravado, consumoKwh: decimalGravado, iluminacaoPublicaReais: decimalGravado.optional(), mesReferencia: z.string().optional() }).optional(),
+  historicoDeConsumo: z.object({ mesMaisRecente: z.string(), kwh: z.array(decimalGravado) }).optional(),
   perfilDeConsumo: z.enum(['noite', 'equilibrado', 'dia']).optional(),
   telhado: z.object({
     horasDeSol: z.enum(['diaTodo', 'de6a8', 'de4a6', 'menosDe4']).optional(),
@@ -42,6 +45,8 @@ const esquemaPedidoGravado = z.object({
 });
 
 const dinheiro = (valor: Decimal) => valor.toDecimalPlaces(2).toNumber();
+// O histórico é lido pela equipe: quantidade com vírgula decimal, como na tela.
+const quantidadeNoTexto = (quantidade: Decimal) => quantidade.toString().replace('.', ',');
 
 function naoEncontrada(): ErroHttp {
   return new ErroHttp(404, 'PROPOSTA_NAO_ENCONTRADA', 'Proposta não encontrada.');
@@ -53,12 +58,55 @@ async function buscarPropostaOuFalhar(id: number): Promise<PropostaGravada> {
   return proposta;
 }
 
+function congelada(): ErroHttp {
+  return new ErroHttp(409, 'PROPOSTA_CONGELADA', 'Orçamento enviado não muda: crie uma nova versão.');
+}
+
+// Orçamento enviado responde 409 antes de qualquer outra validação (item, produto, kit, forma). A transação confere
+// de novo, com a linha travada.
+async function rascunhoOuFalhar(id: number): Promise<PropostaGravada> {
+  const proposta = await buscarPropostaOuFalhar(id);
+  if (proposta.status !== 'rascunho') throw congelada();
+  return proposta;
+}
+
 async function carregarContexto(simulacao: SimulacaoGravada, agora: Date): Promise<ContextoDaProposta> {
   const cliente = simulacao.cliente_id === null ? undefined : await buscarClientePorId(simulacao.cliente_id);
   if (!cliente) throw new ErroHttp(422, 'SIMULACAO_SEM_CLIENTE', 'Esta simulação não tem pedido de proposta de um cliente.');
   const pedido = esquemaPedidoGravado.parse((simulacao.entrada as { pedido: unknown }).pedido);
   const hoje = hojeEmSaoPaulo(agora);
-  return { simulacao, cliente, pedido, referencias: await buscarReferencias(simulacao.codigo_ibge, pedido.subgrupo, hoje, pedido.distribuidora), hoje };
+  const [referencias, departamentos] = await Promise.all([buscarReferencias(simulacao.codigo_ibge, pedido.subgrupo, hoje, pedido.distribuidora), departamentosPorCategoria()]);
+  return { simulacao, cliente, pedido, referencias, hoje, departamentos };
+}
+
+// A lista de um kit para este orçamento, com a revisão do operador no dimensionamento.
+async function listaDoKit(contexto: ContextoDaProposta, kitId: number | null, revisao: EscolhasDaProposta['revisao']) {
+  const kit = await carregarKitDoOrcamento(kitId);
+  return { kit, itens: itensDoKit(contexto, kit, lerRevisao(revisao)) };
+}
+
+interface ItemNoSnapshot {
+  id: number;
+  equipamentoId: number;
+  nome: string;
+  quantidade: number;
+}
+
+function itemDoSnapshot(proposta: PropostaGravada, itemId: number): ItemNoSnapshot {
+  const item = ((proposta.snapshot as { itens?: ItemNoSnapshot[] }).itens ?? []).find(({ id }) => id === itemId);
+  if (!item) throw new ErroHttp(404, 'ITEM_NAO_ENCONTRADO', 'Item não encontrado neste orçamento.');
+  return item;
+}
+
+// Qualquer produto ativo do cadastro entra no orçamento; quantidade com fração só no produto fracionável (metro, kWp).
+async function produtoParaOrcamento(equipamentoId: number, quantidade: Decimal): Promise<EquipamentoDoCatalogo> {
+  const equipamento = await buscarEquipamento(equipamentoId);
+  if (!equipamento) throw new ErroHttp(404, 'EQUIPAMENTO_NAO_ENCONTRADO', 'Produto não encontrado.');
+  if (!equipamento.ativo) throw new ErroHttp(400, 'EQUIPAMENTO_INVALIDO', 'Escolha um produto ativo.', { equipamentoId: 'Produto inativo.' });
+  if (!equipamento.fracionavel && !quantidade.isInteger()) {
+    throw new ErroHttp(400, 'ENTRADA_INVALIDA', 'Dados inválidos. Confira os campos.', { quantidade: `${equipamento.nome} vai em quantidade inteira.` });
+  }
+  return equipamento;
 }
 
 async function contextoDaProposta(proposta: PropostaGravada, agora: Date): Promise<ContextoDaProposta> {
@@ -88,52 +136,93 @@ export async function abrirProposta(id: number, agora = new Date()) {
   };
 }
 
-export async function gerarProposta(pedido: { simulacao: string; moduloId: number; inversorId: number }, usuarioId: number | null = null, agora = new Date()) {
+// O orçamento nasce do kit escolhido, ou do padrão: módulo, inversor e demais itens, com as regras de quantidade.
+export async function gerarProposta(pedido: { simulacao: string; kitId?: number }, usuarioId: number | null = null, agora = new Date()) {
   const simulacao = await buscarSimulacaoPorCodigo(pedido.simulacao);
   if (!simulacao) throw new ErroHttp(404, 'SIMULACAO_NAO_ENCONTRADA', 'Simulação não encontrada.');
   const contexto = await carregarContexto(simulacao, agora);
+  const { kit, itens } = await listaDoKit(contexto, pedido.kitId ?? null, undefined);
   const id = await criarRascunho({
-    clienteId: contexto.cliente.id, simulacaoId: simulacao.id, escolhas: { moduloId: pedido.moduloId, inversorId: pedido.inversorId },
+    clienteId: contexto.cliente.id, simulacaoId: simulacao.id, escolhas: { kitId: kit.id }, itens,
     versao: 1, raizId: null, observacoes: null, validaAte: somarDias(contexto.hoje, contexto.referencias.configuracao.validadeDias),
-    evento: { usuarioId, tipo: 'criada', descricao: 'Orçamento criado a partir da simulação.' },
+    evento: { usuarioId, tipo: 'criada', descricao: `Orçamento criado a partir da simulação. Kit: ${kit.nome}.`.slice(0, 300) },
   }, (estado) => montarOrcamento(contexto, estado));
   return abrirProposta(id, agora);
 }
 
+type Montagem = MudancaNoRascunho | ((contexto: ContextoDaProposta, proposta: PropostaGravada) => Promise<MudancaNoRascunho>);
+
 // Caminho único de toda alteração de rascunho: recalcula dentro da transação e traduz o resultado nos erros da API.
-async function alterar(id: number, mudanca: MudancaNoRascunho, agora: Date) {
-  const proposta = await buscarPropostaOuFalhar(id);
+async function alterar(id: number, montagem: Montagem, agora: Date) {
+  const proposta = await rascunhoOuFalhar(id);
   const contexto = await contextoDaProposta(proposta, agora);
+  const mudanca = typeof montagem === 'function' ? await montagem(contexto, proposta) : montagem;
   const resultado = await alterarRascunho(id, mudanca, (estado) => montarOrcamento(contexto, estado));
   if (resultado === 'nao_encontrada') throw naoEncontrada();
-  if (resultado === 'congelada') throw new ErroHttp(409, 'PROPOSTA_CONGELADA', 'Orçamento enviado não muda: crie uma nova versão.');
+  if (resultado === 'congelada') throw congelada();
   if (resultado === 'item_nao_encontrado') throw new ErroHttp(404, 'ITEM_NAO_ENCONTRADO', 'Item não encontrado neste orçamento.');
+  if (resultado === 'item_duplicado') throw new ErroHttp(409, 'ITEM_DUPLICADO', 'Este produto já está no orçamento: mude a quantidade do item.');
   return abrirProposta(id, agora);
 }
 
 export interface EdicaoDoRascunho {
-  moduloId?: number;
-  inversorId?: number;
+  kitId?: number;
   revisao?: Record<string, unknown>;
   justificativa?: string;
   observacoes?: string | null;
 }
 
-// Trocar equipamento ou premissa precisa de justificativa; observações não.
+// Revisar premissa precisa de justificativa; observações não. Trocar o kit refaz a lista inteira.
 export async function editarRascunho(id: number, edicao: EdicaoDoRascunho, usuarioId: number | null, agora = new Date()) {
-  const proposta = await buscarPropostaOuFalhar(id);
-  const mudaCalculo = edicao.moduloId !== undefined || edicao.inversorId !== undefined || edicao.revisao !== undefined;
-  if (mudaCalculo && !edicao.justificativa) {
+  if (edicao.revisao !== undefined && !edicao.justificativa) {
     throw new ErroHttp(400, 'JUSTIFICATIVA_OBRIGATORIA', 'Explique o motivo da revisão.', { justificativa: 'Explique o motivo da revisão.' });
   }
-  const escolhas = {
-    moduloId: edicao.moduloId ?? proposta.escolhas.moduloId,
-    inversorId: edicao.inversorId ?? proposta.escolhas.inversorId,
-    revisao: edicao.revisao ?? proposta.escolhas.revisao,
-  };
+  return alterar(id, async (contexto, proposta) => {
+    const revisao = edicao.revisao ?? proposta.escolhas.revisao;
+    const trocaDeKit = edicao.kitId === undefined ? undefined : await listaDoKit(contexto, edicao.kitId, revisao);
+    const descricao = trocaDeKit ? `Lista refeita com outro kit: ${trocaDeKit.kit.nome}.` : edicao.revisao ? 'Premissas revisadas.' : 'Observações internas alteradas.';
+    return {
+      escolhas: { kitId: trocaDeKit?.kit.id ?? proposta.escolhas.kitId ?? null, revisao }, substituirItens: trocaDeKit?.itens, observacoes: edicao.observacoes,
+      evento: { usuarioId, tipo: trocaDeKit ? 'kit_trocado' : edicao.revisao ? 'revisao' : 'observacoes', descricao: descricao.slice(0, 300), justificativa: edicao.justificativa ?? null },
+    };
+  }, agora);
+}
+
+// O item incluído é manual: a quantidade é a informada e não muda com o sistema.
+export async function incluirItemNoOrcamento(id: number, dados: { equipamentoId: number; quantidade: Decimal }, usuarioId: number | null, agora = new Date()) {
+  await rascunhoOuFalhar(id);
+  const equipamento = await produtoParaOrcamento(dados.equipamentoId, dados.quantidade);
   return alterar(id, {
-    escolhas, observacoes: edicao.observacoes,
-    evento: { usuarioId, tipo: mudaCalculo ? 'revisao' : 'observacoes', descricao: mudaCalculo ? 'Equipamentos ou premissas revisados.' : 'Observações internas alteradas.', justificativa: edicao.justificativa ?? null },
+    novoItem: { equipamentoId: equipamento.id, origem: 'manual', base: null, fator: null, quantidade: dados.quantidade },
+    evento: { usuarioId, tipo: 'item_incluido', descricao: `Item incluído: ${quantidadeNoTexto(dados.quantidade)} × ${equipamento.nome}.`.slice(0, 300) },
+  }, agora);
+}
+
+// Mudar a quantidade ou trocar o produto torna o item manual; sem quantidade nova, fica a que ele tinha.
+export async function alterarItemDoOrcamento(id: number, itemId: number, mudanca: { quantidade?: Decimal; equipamentoId?: number }, usuarioId: number | null, agora = new Date()) {
+  const atual = itemDoSnapshot(await rascunhoOuFalhar(id), itemId);
+  const quantidade = mudanca.quantidade ?? new Decimal(atual.quantidade);
+  const equipamento = await produtoParaOrcamento(mudanca.equipamentoId ?? atual.equipamentoId, quantidade);
+  return alterar(id, {
+    alterarItem: { id: itemId, equipamentoId: equipamento.id, quantidade },
+    evento: { usuarioId, tipo: 'item_alterado', descricao: `Item alterado: ${quantidadeNoTexto(quantidade)} × ${equipamento.nome}.`.slice(0, 300) },
+  }, agora);
+}
+
+// O último módulo ou inversor não sai: o cálculo recusa a lista sem eles.
+export async function removerItemDoOrcamento(id: number, itemId: number, usuarioId: number | null, agora = new Date()) {
+  const atual = itemDoSnapshot(await rascunhoOuFalhar(id), itemId);
+  return alterar(id, { removerItemId: itemId, evento: { usuarioId, tipo: 'item_removido', descricao: `Item removido: ${atual.nome}.`.slice(0, 300) } }, agora);
+}
+
+// Descarta as edições: a lista volta a ser a do kit de origem, ou do padrão.
+export async function voltarAoKit(id: number, usuarioId: number | null, agora = new Date()) {
+  return alterar(id, async (contexto, proposta) => {
+    const { kit, itens } = await listaDoKit(contexto, proposta.escolhas.kitId ?? null, proposta.escolhas.revisao);
+    return {
+      escolhas: { kitId: kit.id, revisao: proposta.escolhas.revisao }, substituirItens: itens,
+      evento: { usuarioId, tipo: 'voltou_ao_kit', descricao: `Lista refeita pelo kit de origem: ${kit.nome}.`.slice(0, 300) },
+    };
   }, agora);
 }
 
@@ -152,6 +241,7 @@ export async function removerAjuste(id: number, ajusteId: number, usuarioId: num
 
 // A forma precisa estar ativa; prazo e carência dentro dos limites dela. A condição guarda uma cópia da forma.
 export async function adicionarCondicao(id: number, dados: { formaPagamentoId: number; entrada?: Decimal; parcelas?: number; carenciaDias?: number }, usuarioId: number | null, agora = new Date()) {
+  await rascunhoOuFalhar(id);
   const forma = await buscarFormaDePagamento(dados.formaPagamentoId);
   if (!forma?.ativa) throw new ErroHttp(400, 'FORMA_INVALIDA', 'Escolha uma forma de pagamento ativa.', { formaPagamentoId: 'Forma de pagamento inativa ou inexistente.' });
   const parcelas = dados.parcelas ?? forma.parcelasMaximas;
@@ -184,7 +274,7 @@ export async function enviarProposta(id: number, usuarioId: number | null, agora
   return alterar(id, { enviar: true, evento: { usuarioId, tipo: 'enviada', descricao: 'Orçamento enviado ao cliente.' } }, agora);
 }
 
-export async function criarNovaVersao(id: number, troca: { moduloId?: number; inversorId?: number }, usuarioId: number | null, agora = new Date()) {
+export async function criarNovaVersao(id: number, troca: { kitId?: number }, usuarioId: number | null, agora = new Date()) {
   const origem = await buscarPropostaOuFalhar(id);
   if (origem.status === 'rascunho') throw new ErroHttp(409, 'PROPOSTA_EM_RASCUNHO', 'Este orçamento ainda é rascunho: edite direto, sem criar outra versão.');
   const raizId = origem.propostaRaizId ?? origem.id;
@@ -195,7 +285,7 @@ export async function criarNovaVersao(id: number, troca: { moduloId?: number; in
   return copiar(origem, { versao, raizId, troca, usuarioId, tipo: 'nova_versao', descricao: `Versão ${versao} criada a partir da versão ${origem.versao}.` }, agora);
 }
 
-export async function duplicarProposta(id: number, troca: { moduloId?: number; inversorId?: number }, usuarioId: number | null, agora = new Date()) {
+export async function duplicarProposta(id: number, troca: { kitId?: number }, usuarioId: number | null, agora = new Date()) {
   const origem = await buscarPropostaOuFalhar(id);
   return copiar(origem, { versao: 1, raizId: null, troca, usuarioId, tipo: 'duplicada', descricao: `Duplicado do orçamento ${origem.id}.` }, agora);
 }
@@ -203,17 +293,21 @@ export async function duplicarProposta(id: number, troca: { moduloId?: number; i
 interface DadosDaCopia {
   versao: number;
   raizId: number | null;
-  troca: { moduloId?: number; inversorId?: number };
+  troca: { kitId?: number };
   usuarioId: number | null;
   tipo: string;
   descricao: string;
 }
 
-// Base da nova versão e da duplicação: copia os itens da origem e recalcula com os valores do dia.
+// Base da nova versão e da duplicação: copia os itens, os ajustes e as condições da origem e recalcula com os valores do dia.
+// Com outro kit, ou vindo de um orçamento anterior aos itens, a lista nasce do kit.
 async function copiar(origem: PropostaGravada, dados: DadosDaCopia, agora: Date) {
   const contexto = await contextoDaProposta(origem, agora);
+  const semItens = !((origem.snapshot as { itens?: unknown[] }).itens?.length);
+  const doKit = dados.troca.kitId !== undefined || semItens ? await listaDoKit(contexto, dados.troca.kitId ?? origem.escolhas.kitId ?? null, origem.escolhas.revisao) : undefined;
   const id = await criarRascunho({
-    clienteId: origem.clienteId, simulacaoId: origem.simulacaoId, escolhas: { ...origem.escolhas, ...dados.troca }, versao: dados.versao, raizId: dados.raizId,
+    clienteId: origem.clienteId, simulacaoId: origem.simulacaoId, escolhas: { kitId: doKit?.kit.id ?? origem.escolhas.kitId ?? null, revisao: origem.escolhas.revisao },
+    itens: doKit?.itens, versao: dados.versao, raizId: dados.raizId,
     observacoes: origem.observacoes, validaAte: somarDias(contexto.hoje, contexto.referencias.configuracao.validadeDias), copiarDe: origem.id,
     evento: { usuarioId: dados.usuarioId, tipo: dados.tipo, descricao: dados.descricao },
   }, (estado) => montarOrcamento(contexto, estado));

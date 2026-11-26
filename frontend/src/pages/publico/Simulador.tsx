@@ -15,7 +15,7 @@ export function Simulador() {
         </h1>
         <p className="mt-7 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
           Pegue a última conta de luz e responda o que souber sobre a sua casa: quem mora nela sabe o que nenhum mapa mostra.
-          Se não souber alguma resposta, marque “não sei” e usamos um valor típico.
+          Se não souber alguma resposta, marque “não sei” e usamos um valor típico. Quanto mais você informar, mais preciso fica o resultado.
         </p>
       </section>
 

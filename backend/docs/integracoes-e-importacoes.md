@@ -10,6 +10,7 @@ Todo dado de referência vem de fonte oficial. As importações gravam no Postgr
 | [ANEEL, tarifas](https://dadosabertos.aneel.gov.br/dataset/tarifas-distribuidoras-energia-eletrica) | TE e TUSD | Diária | `tarifa` |
 | [ANEEL, componentes](https://dadosabertos.aneel.gov.br/dataset/componentes-tarifarias) | Fio B | Diária | `tarifa` |
 | ANEEL, qualidade do serviço | Distribuidora de cada município | Semanal | `distribuidora`, `municipio_distribuidora` |
+| [ANEEL, bandeiras tarifárias](https://dadosabertos.aneel.gov.br/dataset/bandeiras-tarifarias) | Bandeira e adicional mensal | Diária | `bandeira_tarifaria` |
 | Banco Central (SGS) | IPCA e Selic | Diária | `indicador_economico` |
 
 Impostos e parâmetros da Lei 14.300 não têm API: ficam em [arquivos versionados](parametros.md).
@@ -68,8 +69,15 @@ Rodam dentro do processo da API, no fuso de São Paulo. As de mesma agenda rodam
 | `aneel-tarifas` | Todo dia, 06:00 | Tarifas e Fio B das distribuidoras ligadas a municípios |
 | `bcb-indicadores` | Todo dia, 06:00, depois da anterior | Séries 433 (IPCA mensal), 13522 (IPCA em 12 meses) e 432 (Selic meta) |
 | `aneel-distribuidoras` | Domingo, 05:00 | Liga cada município às distribuidoras |
+| `aneel-bandeiras` | Todo dia, 06:00, depois dos indicadores | Bandeira tarifária e adicional de cada mês |
 
 Para rodar na hora: `npm run importar -- <tipo>` ou `POST /api/admin/importacoes/:tipo`.
+
+**Ao ligar o servidor**, roda na hora, agrupado por agenda (diários às 06:00 na ordem da tabela, depois os semanais), o job cuja última tentativa ficou mais antiga que o intervalo da agenda: um dia nas diárias, uma semana na semanal. Assim, o horário perdido com o servidor desligado ou dormindo é recuperado.
+
+- Vale a última tentativa com qualquer resultado: uma falha não se repete a cada vez que o servidor liga. Ela espera o intervalo seguinte, ou roda à mão.
+- Job que nunca rodou fica de fora: a primeira carga é manual, na ordem da [instalação](instalacao.md#4-dados-de-referência), porque as tarifas dependem das distribuidoras.
+- Banco fora do ar ao ligar: a conferência fica só no log, e a API sobe normalmente.
 
 ### Regras comuns
 
@@ -123,6 +131,23 @@ Busca desde o dia seguinte ao último valor gravado, ou 2 anos na primeira vez. 
 
 Um valor fora da faixa recusa a importação inteira, porque indica série trocada ou erro de unidade.
 
+### `aneel-bandeiras`
+
+Lê o recurso "Bandeira Tarifária - Acionamento" do conjunto `bandeiras-tarifarias`: uma linha por mês desde 2015, com a bandeira acionada e o adicional em R$/MWh. O histórico inteiro cabe numa página, com só as colunas `DatCompetencia`, `NomBandeiraAcionada` e `VlrAdicionalBandeira`.
+
+- Roda todo dia porque a ANEEL anuncia a bandeira do mês seguinte na última semana do mês.
+- Grava só o mês novo e o mês que a ANEEL revisou; sem nenhum dos dois, registra `sem_alteracao`.
+- O adicional é convertido de R$/MWh para R$/kWh (44,63 → 0,04463).
+
+**Validação:** qualquer linha fora do esperado recusa a importação inteira, sem gravar nada.
+
+| Situação | Motivo |
+| --- | --- |
+| Nome fora de Verde, Amarela, Vermelha P1, Vermelha P2 e Escassez Hídrica | Bandeira nova ou coluna trocada |
+| Verde com adicional, ou outra bandeira sem adicional | Linha incoerente |
+| Adicional acima de R$ 300/MWh | Erro de unidade (o maior já cobrado foi R$ 142/MWh) |
+| Competência fora do primeiro dia do mês, mês repetido ou nenhum mês | Formato da fonte mudou |
+
 ## Cliente da ANEEL (CKAN)
 
 `integracoes/ckan.ts` lê o portal de dados abertos, em `https://dadosabertos.aneel.gov.br/api/3/action`:
@@ -160,9 +185,9 @@ Um módulo acrescenta uma linha em `jobsDosModulos`, em `modulos/index.ts`:
 ```ts
 import { ErroDeImportacao, type JobDeImportacao } from '../../jobs/tipos.ts';
 
-export const jobBandeiras: JobDeImportacao = {
-  tipo: 'tarifas-bandeiras',              // letras minúsculas, números e hífen
-  descricao: 'Bandeiras tarifárias da ANEEL',
+export const jobGarantias: JobDeImportacao = {
+  tipo: 'usinas-garantias',               // letras minúsculas, números e hífen
+  descricao: 'Garantias dos equipamentos das usinas',
   agenda: '0 6 * * *',                    // cron, fuso de São Paulo
   async executar({ importacaoId, agora }) {
     // busca, valida (lance ErroDeImportacao para recusar) e grava em transação

@@ -9,11 +9,10 @@ import { alterarConfiguracao, alterarForma, cadastrarForma, consultarConfiguraca
 const esquemaId = z.object({ id: z.coerce.number().int().positive() });
 const decimal = (minimo: number, maximo: number) => z.number().min(minimo).max(maximo).transform((valor) => new Decimal(String(valor)));
 
-// Frações: 0.20 = 20%.
+// Frações: 0.20 = 20%. Mão de obra: item (aparece), nos_itens (entra no valor de cada item) ou no_total (só no total).
 export const esquemaConfiguracao = z.object({
   margem: decimal(0, 1).optional(),
-  instalacaoPorKwp: decimal(0, 100_000).optional(),
-  custoReferenciaPorKwp: decimal(1, 100_000).optional(),
+  maoDeObraNoOrcamento: z.enum(['item', 'nos_itens', 'no_total']).optional(),
   validadeDias: z.number().int().min(1).max(90).optional(),
   limiteDesconto: decimal(0, 1).optional(),
 }).refine((mudanca) => Object.keys(mudanca).length > 0, { message: 'Informe o que mudar.', path: ['corpo'] });

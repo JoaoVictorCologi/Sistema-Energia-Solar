@@ -23,7 +23,7 @@ export function EstadoDaCarga({ carregando, erro, aoTentarDeNovo }: { carregando
     return (
       <div role="alert" className="rounded-md border border-red-700/30 bg-red-50 p-4 text-sm text-red-800">
         {erro}{' '}
-        <button type="button" onClick={aoTentarDeNovo} className="font-semibold underline underline-offset-4">Tentar de novo</button>
+        <button type="button" onClick={aoTentarDeNovo} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Tentar de novo</button>
       </div>
     );
   }

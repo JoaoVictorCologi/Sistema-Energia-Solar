@@ -4,7 +4,7 @@ import { buscarClientePorId, listarClientes, type ClienteResumo } from '../repos
 import { listarUltimasImportacoes } from '../repositories/importacoesRepository.ts';
 import { contarPropostasVencidas, contarTotais, somarAceitasDesde } from '../repositories/painelRepository.ts';
 import { contarPropostasPorStatus } from '../repositories/propostasRepository.ts';
-import { listarSimulacoes, listarSimulacoesDoCliente, type FiltroDeSimulacoes, type SimulacaoDoCliente } from '../repositories/simulacoesRepository.ts';
+import { buscarSimulacaoCompleta, listarSimulacoes, listarSimulacoesDoCliente, type FiltroDeSimulacoes, type SimulacaoDoCliente } from '../repositories/simulacoesRepository.ts';
 import { hojeEmSaoPaulo } from '../utils/datas.ts';
 import type { SimulacaoFormatada } from './simulacaoFormato.ts';
 import { buscarPropostas } from './propostasService.ts';
@@ -14,7 +14,7 @@ function comoClienteDaLista(cliente: ClienteResumo) {
   return { id: cliente.id, nome: cliente.nome, email: cliente.email, telefone: cliente.telefone, criadoEm: cliente.criado_em };
 }
 
-// O resultado gravado é a própria resposta da simulação pública.
+// O resultado gravado é o completo; o visitante recebe só um resumo dele.
 function resumirResultado(resultado: unknown) {
   const simulacao = resultado as SimulacaoFormatada;
   return {
@@ -60,15 +60,30 @@ export async function buscarSimulacoes(filtro: FiltroDeSimulacoes) {
   };
 }
 
+// A simulação como foi calculada, com premissas, tarifas, Fio B e alertas técnicos: o visitante vê só o resumo.
+export async function detalharSimulacao(codigo: string) {
+  const simulacao = await buscarSimulacaoCompleta(codigo);
+  if (!simulacao) throw new ErroHttp(404, 'SIMULACAO_NAO_ENCONTRADA', 'Simulação não encontrada.');
+  const { pedido } = (simulacao.entrada ?? {}) as { pedido?: unknown };
+  return {
+    simulacao: {
+      codigo: simulacao.codigo, criadaEm: simulacao.criado_em,
+      cliente: simulacao.cliente_id === null ? null : { id: simulacao.cliente_id, nome: simulacao.cliente_nome },
+      respostas: pedido ?? null, ...(simulacao.resultado as SimulacaoFormatada),
+    },
+  };
+}
+
 export async function buscarClientes(filtro: { busca?: string; pagina: number; porPagina: number }) {
   const { clientes, total } = await listarClientes(filtro);
   return { clientes: clientes.map(comoClienteDaLista), pagina: filtro.pagina, porPagina: filtro.porPagina, total };
 }
 
-export async function detalharCliente(id: number) {
+// O cadastro completo e as simulações com as respostas do cliente: a tela do cliente e a exportação dos dados do titular.
+export async function buscarCadastroDoCliente(id: number) {
   const cliente = await buscarClientePorId(id);
   if (!cliente) throw new ErroHttp(404, 'CLIENTE_NAO_ENCONTRADO', 'Cliente não encontrado.');
-  const [simulacoes, { propostas }] = await Promise.all([listarSimulacoesDoCliente(id), buscarPropostas({ clienteId: id, pagina: 1, porPagina: 100 })]);
+  const simulacoes = await listarSimulacoesDoCliente(id);
   return {
     cliente: {
       ...comoClienteDaLista(cliente), cep: cliente.cep, aceiteEm: cliente.aceite_em, contatoPreferido: cliente.contato_preferido, melhorHorario: cliente.melhor_horario,
@@ -76,6 +91,14 @@ export async function detalharCliente(id: number) {
       endereco: cliente.logradouro ? { logradouro: cliente.logradouro, numero: cliente.numero, complemento: cliente.complemento, bairro: cliente.bairro } : null,
     },
     simulacoes: simulacoes.map(comoResumoDaSimulacao),
+  };
+}
+
+export async function detalharCliente(id: number) {
+  const cadastro = await buscarCadastroDoCliente(id);
+  const { propostas } = await buscarPropostas({ clienteId: id, pagina: 1, porPagina: 100 });
+  return {
+    ...cadastro,
     propostas: propostas.map(({ id: propostaId, status, investimento, validaAte, vencida, criadoEm }) => ({ id: propostaId, status, investimento, validaAte, vencida, criadoEm })),
   };
 }

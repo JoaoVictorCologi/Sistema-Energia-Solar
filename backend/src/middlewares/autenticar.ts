@@ -1,16 +1,17 @@
 // Autenticação pela sessão em cookie e autorização por papel.
 import type { RequestHandler, Response } from 'express';
+import type { UsuarioPublico } from '../repositories/usuariosRepository.ts';
 import { lerSessao, type UsuarioDaSessao } from '../services/authService.ts';
 import type { Papel } from '../tipos/tabelas.ts';
 import { ErroHttp } from './erros.ts';
 
 export const NOME_DO_COOKIE = 'sessao';
 
-// Depois do autenticar, res.locals.usuario traz o id e o papel de quem está logado.
+// Depois do autenticar, res.locals.usuario traz quem está logado, lido do banco nesta requisição.
 declare global {
   namespace Express {
     interface Locals {
-      usuario?: UsuarioDaSessao;
+      usuario?: UsuarioPublico;
     }
   }
 }

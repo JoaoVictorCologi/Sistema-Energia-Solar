@@ -1,7 +1,7 @@
 import { Decimal } from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { faturarMes, type EntradaMes } from '../../motor/faturamento.ts';
-import { simular, type EntradaSimulacao } from '../../motor/simular.ts';
+import { dimensionarSimulacao, simular, type EntradaSimulacao } from '../../motor/simular.ts';
 import { fracao, kwh, reais, reaisPorKwh } from '../../motor/tipos.ts';
 
 const doze = <T>(valor: T): T[] => Array.from({ length: 12 }, () => valor);
@@ -78,6 +78,38 @@ describe('simular', () => {
     expect(cobrancaPorKwh(2035, 6).toDecimalPlaces(6).toString()).toBe('0.261438');
   });
 
+  it('"não se paga" só quando o acumulado nunca fica positivo, e não quando o retorno vem em menos de um ano', () => {
+    const codigos = (investimento: number) => simular(entradaDoExemplo({ investimento: reais(investimento) })).alertas.map((alerta) => alerta.codigo);
+    const rapido = simular(entradaDoExemplo({ investimento: reais(1000) }));
+
+    expect(rapido.indicadores.paybackSimplesAnos!.lt(1)).toBe(true);
+    expect(rapido.indicadores.tir!.gt(1)).toBe(true);
+    expect(codigos(1000)).not.toContain('TIR_NAO_CALCULAVEL');
+    expect(codigos(10_000_000)).toContain('TIR_NAO_CALCULAVEL');
+  });
+
+  it('o alvo compensável usa o Fio B médio dos 12 primeiros meses, sem salto na virada do ano', () => {
+    // Fio B ÷ tarifa cheia = percentual × 0,20 ÷ 0,75. Trifásico de 400 kWh: alvo = 300 ÷ (1 − f × 0,70) por mês.
+    const alvoAnual = (inicio: { ano: number; mes: number }) => dimensionarSimulacao(entradaDoExemplo({
+      inicio, premissas: { ...entradaDoExemplo().premissas, consumoMinimo: kwh(100) },
+    })).consumoCompensavelAnual.toDecimalPlaces(2).toString();
+
+    // Dezembro de 2026 a novembro de 2027: 1 mês a 60% e 11 a 75%, média 73,75% e f = 0,196667.
+    expect(alvoAnual({ ano: 2026, mes: 12 })).toBe('4174.72');
+    // Janeiro de 2027: os 12 meses a 75%, f = 0,20. Só o mês 0, a 60%, daria 4.054,05.
+    expect(alvoAnual({ ano: 2027, mes: 1 })).toBe('4186.05');
+  });
+
+  it('GD I não paga Fio B até 31/12/2045; de 2046 em diante, paga como as demais (Lei 14.300, art. 26)', () => {
+    const gdI = simular(entradaDoExemplo({ regime: 'GD_I', inicio: { ano: 2026, mes: 12 } }));
+    const ate2045 = gdI.serieMensal.filter((linha) => linha.anoCivil <= 2045);
+    const depois = gdI.serieMensal.filter((linha) => linha.anoCivil >= 2046);
+
+    expect(ate2045.every((linha) => linha.parcelaFioB.isZero())).toBe(true);
+    expect(depois.length).toBeGreaterThan(0);
+    expect(depois.every((linha) => linha.parcelaFioB.gt(0))).toBe(true);
+  });
+
   it('traz os indicadores com a economia do primeiro ano e a total', () => {
     expect(resultado.indicadores.economiaPrimeiroAno.toString()).toBe(resultado.resumoAnual[0].economia.toString());
     expect(resultado.indicadores.tir).not.toBeNull();
@@ -88,6 +120,13 @@ describe('simular', () => {
   it('avisa quando o consumo médio está abaixo do mínimo da ligação', () => {
     const pequeno = simular(entradaDoExemplo({ consumoMensal: doze(kwh(25)) }));
     expect(pequeno.alertas.map((alerta) => alerta.codigo)).toContain('CONSUMO_ABAIXO_DO_MINIMO');
+  });
+
+  it('consumo exatamente no mínimo: avisa o consumo, e não que o sistema cobre o compensável, que é zero', () => {
+    const codigos = simular(entradaDoExemplo({ consumoMensal: doze(kwh(30)) })).alertas.map((alerta) => alerta.codigo);
+
+    expect(codigos).toContain('CONSUMO_ABAIXO_DO_MINIMO');
+    expect(codigos).not.toContain('LIMITADO_PELO_MINIMO');
   });
 
   it('não avisa créditos vencidos pela pequena sobra de arredondar os módulos', () => {

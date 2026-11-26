@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { comoOpcoes, NOMES_DA_INCLINACAO, NOMES_DA_ORIENTACAO, NOMES_DAS_HORAS, NOMES_DO_PAGAMENTO, NOMES_DO_PERFIL, NOMES_DO_TELHADO, NOMES_DOS_MESES } from '../../dados/perguntasDoSimulador.ts';
-import { listarFormasPublicas, type LocalDoCep, type Subgrupo, type TipoDePagamento, type TipoLigacao } from '../../services/api.ts';
-import { CampoDeTexto, GrupoDeOpcoes, MensagemDeErro } from '../formulario/Campos.tsx';
-import { NAO_SEI, type DadosDaSimulacao, type ErrosDaSimulacao } from './dadosDaSimulacao.ts';
+import { useState, type ReactNode } from 'react';
+import { comoOpcoes, NOMES_DA_DIRECAO, NOMES_DA_INCLINACAO, NOMES_DAS_HORAS, NOMES_DO_PAGAMENTO, NOMES_DO_PERFIL, NOMES_DO_TELHADO, NOMES_DOS_MESES } from '../../dados/perguntasDoSimulador.ts';
+import { escreverMes, lerMes, mesesParaTras, mesesPossiveisDaConta, type MesDoAno } from '../../utils/meses.ts';
+import type { LocalDoCep, Subgrupo, TipoLigacao } from '../../services/api.ts';
+import { CampoDeSelecao, CampoDeTexto, GrupoDeOpcoes, MensagemDeErro } from '../formulario/Campos.tsx';
+import { mudancaDaInclinacao, NAO_SEI, SEM_HISTORICO, type DadosDaSimulacao, type ErrosDaSimulacao } from './dadosDaSimulacao.ts';
 import { IlustracaoHorasDeSol, IlustracaoOrientacao } from './IlustracoesDoTelhado.tsx';
 
 // Partes do formulário único, na ordem do atendimento: imóvel, conta de luz, uso da energia, telhado e fechamento.
@@ -81,26 +82,49 @@ export function SecaoDoImovel({ dados, mudar, erros, consulta }: PropriedadesDaS
   );
 }
 
-// Recolhido por padrão; fica aberto quando já tem dados ou quando há erro.
-function HistoricoDe12Meses({ dados, mudar, erros }: PropriedadesDaSecao) {
-  const erro = erros.consumoMensalKwh;
-  const [aberto, setAberto] = useState(() => dados.meses.some((mes) => mes.trim() !== ''));
+const nomeDoMes = ({ ano, mes }: MesDoAno) => `${NOMES_DOS_MESES[mes - 1]} de ${ano}`;
 
-  function mudarMes(indice: number, valor: string) {
-    mudar({ meses: dados.meses.map((mes, posicao) => (posicao === indice ? valor : mes)) });
+// Recolhido por padrão; fica aberto quando já tem dados ou quando há erro.
+// Os 12 campos seguem o histórico impresso na conta, do mês dela para trás. O primeiro é o próprio consumo da conta:
+// o campo mostra o mesmo valor informado acima, e mudar um muda o outro.
+// O mês da conta serve à conta (a bandeira daquele mês) e ao histórico, que começa nele. Sem mês, o histórico some.
+function MesDaConta({ dados, mudar, erros }: PropriedadesDaSecao) {
+  return (
+    <CampoDeSelecao id="mes-da-conta" rotulo="De que mês é essa conta?" value={dados.mesDaConta} erro={erros['historicoDeConsumo.mesMaisRecente'] ?? erros['conta.mesReferencia']}
+      onChange={(evento) => mudar(evento.target.value ? { mesDaConta: evento.target.value } : SEM_HISTORICO)} ajuda="Opcional. Com ele, tiramos da conta a bandeira tarifária daquele mês.">
+      <option value="">Não sei ou prefiro não informar</option>
+      {mesesPossiveisDaConta().map((mes) => <option key={mes} value={mes}>{nomeDoMes(lerMes(mes))}</option>)}
+    </CampoDeSelecao>
+  );
+}
+
+function HistoricoDe12Meses({ dados, mudar, erros }: PropriedadesDaSecao) {
+  const erro = erros['historicoDeConsumo.kwh'];
+  const [aberto, setAberto] = useState(() => dados.mesesAnteriores.some((mes) => mes.trim() !== ''));
+  const [daConta, ...anteriores] = dados.mesDaConta ? mesesParaTras(lerMes(dados.mesDaConta), 12) : [];
+
+  function mudarMesAnterior(indice: number, valor: string) {
+    mudar({ mesesAnteriores: dados.mesesAnteriores.map((mes, posicao) => (posicao === indice ? valor : mes)) });
   }
 
   return (
     <details open={aberto || Boolean(erro)} onToggle={(evento) => setAberto(evento.currentTarget.open)} className="rounded-md border border-border">
       <summary className="min-h-12 cursor-pointer rounded-sm px-4 py-3 text-sm font-semibold text-brand-blue">Tenho o consumo dos últimos 12 meses</summary>
-      <div className="border-t border-border p-4">
-        <p className="mb-4 text-sm text-muted-foreground">O histórico costuma vir na própria conta. Com ele, o cálculo acompanha os meses de maior consumo.</p>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {NOMES_DOS_MESES.map((nome, indice) => (
-            <CampoDeTexto key={nome} id={`mes-${indice}`} rotulo={nome} inputMode="decimal" value={dados.meses[indice]}
-              onChange={(evento) => mudarMes(indice, evento.target.value)} aria-invalid={Boolean(erro)} />
-          ))}
-        </div>
+      <div className="flex flex-col gap-5 border-t border-border p-4">
+        <p className="text-sm text-muted-foreground">
+          O histórico costuma vir na própria conta, do mês dela para trás. O primeiro mês já vem com o consumo informado acima.
+        </p>
+        {!daConta && <p className="text-sm font-semibold text-brand-ink">Para preencher, escolha acima de que mês é a sua conta.</p>}
+        {daConta && (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            <CampoDeTexto id="mes-0" rotulo={`${nomeDoMes(daConta)} (mês da conta)`} inputMode="decimal" value={dados.consumo}
+              onChange={(evento) => mudar({ consumo: evento.target.value })} aria-invalid={Boolean(erro)} aria-describedby={erro ? 'erro-historico' : undefined} />
+            {anteriores.map((mes, indice) => (
+              <CampoDeTexto key={escreverMes(mes)} id={`mes-${indice + 1}`} rotulo={nomeDoMes(mes)} inputMode="decimal" value={dados.mesesAnteriores[indice]}
+                onChange={(evento) => mudarMesAnterior(indice, evento.target.value)} aria-invalid={Boolean(erro)} aria-describedby={erro ? 'erro-historico' : undefined} />
+            ))}
+          </div>
+        )}
         <MensagemDeErro id="erro-historico" texto={erro} />
       </div>
     </details>
@@ -119,6 +143,7 @@ export function SecaoDaConta(propriedades: PropriedadesDaSecao) {
           onChange={(evento) => mudar({ valorDaConta: evento.target.value })} erro={erros['conta.valorReais']} ajuda="Não sabe? Deixe em branco e usamos a tarifa oficial com os impostos do estado." />
         <CampoDeTexto id="conta-iluminacao" rotulo="Iluminação pública (R$), se houver" inputMode="decimal" placeholder="Ex.: 25,00" value={dados.iluminacao}
           onChange={(evento) => mudar({ iluminacao: evento.target.value })} erro={erros['conta.iluminacaoPublicaReais']} ajuda="Aparece como CIP ou COSIP. Não é energia, por isso sai da conta." />
+        <MesDaConta {...propriedades} />
       </div>
       <HistoricoDe12Meses {...propriedades} />
     </Secao>
@@ -153,15 +178,20 @@ export function SecaoDoTelhado({ dados, mudar, erros }: PropriedadesDaSecao) {
           valor={dados.horasDeSol} aoMudar={(horasDeSol) => mudar({ horasDeSol })} erro={erros['telhado.horasDeSol']} />
         <p className="text-sm leading-relaxed text-muted-foreground">Pense em árvores, prédios e morros que fazem sombra de manhã ou à tarde.</p>
       </ComIlustracao>
-      <ComIlustracao ilustracao={<IlustracaoOrientacao opcao={dados.orientacao === NAO_SEI ? '' : dados.orientacao} />}>
-        <GrupoDeOpcoes nome="orientacao" legenda="Para onde o telhado está virado?" opcoes={comNaoSei(NOMES_DA_ORIENTACAO)}
-          valor={dados.orientacao} aoMudar={(orientacao) => mudar({ orientacao })} erro={erros['telhado.orientacao']} />
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          Fique de costas para a parte mais alta do telhado, olhando para onde a água da chuva escorre, e veja na bússola do celular para que lado você está olhando.
-          No Brasil, o norte recebe mais sol.
-        </p>
-      </ComIlustracao>
-      <GrupoDeOpcoes nome="inclinacao" legenda="Qual a inclinação do telhado?" opcoes={comNaoSei(NOMES_DA_INCLINACAO)} valor={dados.inclinacao} aoMudar={(inclinacao) => mudar({ inclinacao })} erro={erros['telhado.inclinacao']} />
+      <GrupoDeOpcoes nome="inclinacao" legenda="Qual a inclinação do telhado?" opcoes={comNaoSei(NOMES_DA_INCLINACAO)} valor={dados.inclinacao}
+        aoMudar={(inclinacao) => mudar(mudancaDaInclinacao(inclinacao, dados))} erro={erros['telhado.inclinacao']} />
+      {dados.inclinacao === 'plano' ? (
+        <p className="text-sm leading-relaxed text-muted-foreground">Superfície plana não tem direção: a pergunta sobre para onde o telhado está virado não se aplica.</p>
+      ) : (
+        <ComIlustracao ilustracao={<IlustracaoOrientacao opcao={dados.orientacao === NAO_SEI ? '' : dados.orientacao} />}>
+          <GrupoDeOpcoes nome="orientacao" legenda="Para onde o telhado está virado?" opcoes={comNaoSei(NOMES_DA_DIRECAO)}
+            valor={dados.orientacao} aoMudar={(orientacao) => mudar({ orientacao })} erro={erros['telhado.orientacao']} />
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Fique de costas para a parte mais alta do telhado, olhando para onde a água da chuva escorre, e veja na bússola do celular para que lado você está olhando.
+            No Brasil, o norte recebe mais sol.
+          </p>
+        </ComIlustracao>
+      )}
       <GrupoDeOpcoes nome="tipoDeTelhado" legenda="Onde os módulos seriam instalados?" opcoes={comNaoSei(NOMES_DO_TELHADO)} valor={dados.tipoDeTelhado} aoMudar={(tipoDeTelhado) => mudar({ tipoDeTelhado })} erro={erros['telhado.tipo']} />
       <CampoDeTexto id="telhado-area" rotulo="Área livre aproximada (m²)" inputMode="decimal" placeholder="Ex.: 30" value={dados.area}
         onChange={(evento) => mudar({ area: evento.target.value })} erro={erros['telhado.areaM2']}
@@ -171,11 +201,6 @@ export function SecaoDoTelhado({ dados, mudar, erros }: PropriedadesDaSecao) {
 }
 
 export function SecaoFinal({ dados, mudar, erros }: PropriedadesDaSecao) {
-  const [formas, setFormas] = useState<{ nome: string; tipo: TipoDePagamento }[] | null>(null);
-  // Usada apenas no aviso: sem resposta da API, a pergunta continua válida.
-  useEffect(() => { listarFormasPublicas().then(setFormas).catch(() => setFormas(null)); }, []);
-  const escolhido = dados.pagamento === NAO_SEI ? '' : dados.pagamento;
-  const semForma = escolhido !== '' && formas !== null && !formas.some((forma) => forma.tipo === escolhido);
   return (
     <Secao numero={5} titulo="Para terminar">
       <GrupoDeOpcoes nome="jaTemSolar" legenda="Já tem energia solar neste imóvel?" valor={dados.jaTemSolar} aoMudar={(jaTemSolar) => mudar({ jaTemSolar })} erro={erros.jaTemSolar}
@@ -183,11 +208,12 @@ export function SecaoFinal({ dados, mudar, erros }: PropriedadesDaSecao) {
       {dados.jaTemSolar === 'sim' && (
         <CampoDeTexto id="protocolo-em" rotulo="Quando pediu a ligação à distribuidora?" type="date" value={dados.protocoloEm}
           onChange={(evento) => mudar({ protocoloEm: evento.target.value })} erro={erros['solarExistente.protocoloEm']}
-          ajuda="Pedidos até 07/01/2023 ficam na regra antiga da Lei 14.300, sem cobrança de Fio B." />
+          ajuda="O sistema novo entra na regra atual, com Fio B. O que você já tem continua na regra dele, e a equipe avalia." />
       )}
       <div>
         <GrupoDeOpcoes nome="pagamento" legenda="Como prefere pagar?" opcoes={comNaoSei(NOMES_DO_PAGAMENTO)} valor={dados.pagamento} aoMudar={(pagamento) => mudar({ pagamento })} erro={erros.pagamentoPreferido} />
-        {semForma && <p className="mt-3 text-sm text-muted-foreground">A equipe confirma as condições dessa forma de pagamento na proposta.</p>}
+        {/* A preferência orienta a equipe: o resultado não mostra parcela, e as condições vêm no orçamento. */}
+        <p className="mt-3 text-sm text-muted-foreground">A equipe apresenta as condições de pagamento no orçamento sem compromisso.</p>
       </div>
     </Secao>
   );

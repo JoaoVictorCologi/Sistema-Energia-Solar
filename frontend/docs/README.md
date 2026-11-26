@@ -2,7 +2,7 @@
 
 Interface web do Solar Gestão, sistema de energia solar da Don Energy. Reúne três partes em uma única aplicação React:
 
-- **Site público:** páginas institucionais da Don Energy (início, soluções, projetos, contato, privacidade).
+- **Site público:** páginas institucionais da Don Energy (início, soluções, projetos, metodologia, contato, privacidade).
 - **Simulador:** o visitante informa os dados da casa e vê a economia estimada pelas regras da Lei 14.300, com a opção de pedir uma proposta.
 - **Área restrita:** a equipe atende os pedidos, monta orçamentos a partir das simulações e administra as configurações comerciais.
 
@@ -62,13 +62,12 @@ Para entrar na área restrita, abra `/admin` com um usuário criado no backend (
 | Site público: início, soluções, projetos, contato, metodologia, privacidade | Pronto. O contato monta a mensagem e abre o WhatsApp, sem gravar dados |
 | Simulador, resultado e pedido de proposta | Pronto |
 | Painel, clientes, simulações e orçamentos | Pronto |
-| Equipamentos, configurações, usuários e importações | Pronto |
+| Produtos, kits, mercadológico, configurações, usuários, importações e minha conta | Pronto |
 | Usinas, catálogo, desempenho, tarifas e mensagens | Provisório: a rota e o item de menu existem e mostram a tela “em construção” até a API correspondente ficar pronta |
 
 ## Limitações conhecidas
 
 - **Sem testes automatizados:** a conferência é manual, pelo [roteiro de testes](testes-manuais.md). O build confere os tipos.
-- **Sem tela para trocar a própria senha:** a gestão redefine a senha em Usuários.
 - **Sessão expirada:** a tela mostra a mensagem de erro da API e não leva sozinha ao login; basta entrar de novo em `/admin/login`.
 - **Telas provisórias no menu:** ficam visíveis para todos os papéis até receberem as regras de acesso próprias.
 

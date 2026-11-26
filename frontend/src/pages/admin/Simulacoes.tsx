@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { LimpezaDeSimulacoes } from '../../components/admin/LimpezaDeSimulacoes.tsx';
 import { classeDaLinha, classeDoBotaoSecundario, classeDoCabecalho, EstadoDaCarga, Paginacao, Tabela, Titulo } from '../../components/admin/Pecas.tsx';
 import { NOMES_DA_LIGACAO } from '../../components/simulador/BlocosDoResultado.tsx';
 import { CampoDeSelecao, CampoDeTexto } from '../../components/formulario/Campos.tsx';
+import { useAuth } from '../../contexts/AuthContext.tsx';
 import { useCarregar } from '../../hooks/useCarregar.ts';
 import { useTituloDaPagina } from '../../hooks/useTituloDaPagina.ts';
 import { listarSimulacoes, type FiltroDeSimulacoes, type SimulacaoDaLista } from '../../services/api.ts';
 import { formatarDiaDoInstante, formatarNumero, formatarReais } from '../../utils/formatar.ts';
+import { temAcesso } from '../../utils/papeis.ts';
 
 type Filtros = Omit<FiltroDeSimulacoes, 'pagina'>;
 
@@ -54,7 +57,11 @@ function FormularioDeFiltros({ filtros, aoFiltrar }: { filtros: Filtros; aoFiltr
 function LinhaDaSimulacao({ simulacao }: { simulacao: SimulacaoDaLista }) {
   return (
     <tr className={classeDaLinha}>
-      <td>{formatarDiaDoInstante(simulacao.criadaEm)}</td>
+      <td>
+        <Link to={`/admin/simulacoes/${simulacao.codigo}`} className="font-semibold text-brand-blue underline-offset-4 hover:underline">
+          {formatarDiaDoInstante(simulacao.criadaEm)}<span className="sr-only">: abrir a simulação</span>
+        </Link>
+      </td>
       <td>{simulacao.cidade} / {simulacao.uf}<br /><span className="text-xs text-muted-foreground">{simulacao.distribuidora}</span></td>
       <td className="tabular-nums">{formatarNumero(simulacao.consumoMedioKwh)} kWh<br /><span className="text-xs text-muted-foreground">{NOMES_DA_LIGACAO[simulacao.tipoLigacao]}</span></td>
       <td className="tabular-nums">{formatarNumero(simulacao.kwpInstalado, 2)} kWp</td>
@@ -71,6 +78,7 @@ function LinhaDaSimulacao({ simulacao }: { simulacao: SimulacaoDaLista }) {
 
 export function Simulacoes() {
   useTituloDaPagina('Simulações — Solar Gestão');
+  const { usuario } = useAuth();
   const [parametros, setParametros] = useSearchParams();
   const filtros = lerFiltros(parametros);
   const pagina = Math.max(1, Number(parametros.get('pagina')) || 1);
@@ -79,6 +87,7 @@ export function Simulacoes() {
   return (
     <>
       <Titulo sobre="Tudo o que passou pelo simulador">Simulações</Titulo>
+      {temAcesso(usuario?.papel, 'gestao') && <LimpezaDeSimulacoes aoLimpar={recarregar} />}
       <FormularioDeFiltros filtros={filtros} aoFiltrar={(novos) => setParametros(paraUrl(novos))} />
       <EstadoDaCarga carregando={carregando} erro={erro} aoTentarDeNovo={recarregar} />
       {dados && !carregando && (dados.simulacoes.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma simulação com esses filtros.</p> : (

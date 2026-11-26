@@ -24,7 +24,8 @@ const esquemaConta = z.object({
   consumoDaRedeKwh: texto,
   injecaoKwh: texto,
   creditosAnterioresKwh: texto,
-  tarifaSemImpostos: z.object({ te: texto, tusd: texto, fioB: texto }),
+  // Adicional da bandeira do mês da conta, por kWh e sem tributos: zero na verde.
+  tarifaSemImpostos: z.object({ te: texto, tusd: texto, fioB: texto, adicionalBandeira: texto.default('0') }),
   percentualFioB: texto,
   tributos: z.object({ icms: texto, pis: texto, cofins: texto, icmsSobreFioB: z.boolean() }),
   cobradoSemIluminacaoPublica: texto,
@@ -37,8 +38,8 @@ const contas = readdirSync(PASTA)
   .map((arquivo) => ({ arquivo, conta: esquemaConta.parse(JSON.parse(readFileSync(path.join(PASTA, arquivo), 'utf8'))) }));
 
 function calcularConta(conta: Conta): Decimal {
-  const { te, tusd, fioB } = conta.tarifaSemImpostos;
-  const tarifaDoMes = { te: reaisPorKwh(te), tusd: reaisPorKwh(tusd), fioB: reaisPorKwh(fioB), adicionalBandeira: reaisPorKwh(0) };
+  const { te, tusd, fioB, adicionalBandeira } = conta.tarifaSemImpostos;
+  const tarifaDoMes = { te: reaisPorKwh(te), tusd: reaisPorKwh(tusd), fioB: reaisPorKwh(fioB), adicionalBandeira: reaisPorKwh(adicionalBandeira) };
   const tributos = { icms: fracao(conta.tributos.icms), pis: fracao(conta.tributos.pis), cofins: fracao(conta.tributos.cofins), icmsSobreFioB: conta.tributos.icmsSobreFioB };
   const creditos = new Decimal(conta.creditosAnterioresKwh).gt(0) ? [{ mesDeOrigem: 0, energia: kwh(conta.creditosAnterioresKwh) }] : [];
   return compensarMes({

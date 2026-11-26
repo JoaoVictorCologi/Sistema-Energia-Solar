@@ -8,8 +8,8 @@ import {
 
 function comoConfiguracaoDaApi(configuracao: ConfiguracaoVigente) {
   return {
-    margem: configuracao.margem.toNumber(), instalacaoPorKwp: configuracao.instalacaoPorKwp.toNumber(),
-    custoReferenciaPorKwp: configuracao.custoReferenciaPorKwp.toNumber(), validadeDias: configuracao.validadeDias,
+    margem: configuracao.margem.toNumber(), maoDeObraNoOrcamento: configuracao.maoDeObraNoOrcamento,
+    validadeDias: configuracao.validadeDias,
     limiteDesconto: configuracao.limiteDesconto.toNumber(), alteradoEm: configuracao.alteradoEm,
   };
 }

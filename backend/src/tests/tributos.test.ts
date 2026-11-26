@@ -15,19 +15,25 @@ describe('tributos-por-uf.json', () => {
     for (const uf of Object.values(tributos.ufs)) expect(uf.icmsFaixas.at(-1)?.ateKwh).toBeNull();
   });
 
-  it('usa a faixa do consumo médio: SP 12% até 200 kWh e 18% acima', () => {
-    expect(tributosDaUf('SP', new Decimal(200)).icms.toString()).toBe('0.12');
-    expect(tributosDaUf('SP', new Decimal(201)).icms.toString()).toBe('0.18');
+  it('residência (B1) usa a faixa do consumo médio: SP 12% até 200 kWh e 18% acima', () => {
+    expect(tributosDaUf('SP', new Decimal(200), 'B1').icms.toString()).toBe('0.12');
+    expect(tributosDaUf('SP', new Decimal(201), 'B1').icms.toString()).toBe('0.18');
+  });
+
+  it('rural (B2) e demais (B3) pagam a alíquota geral, sem a faixa residencial', () => {
+    expect(tributosDaUf('SP', new Decimal(150), 'B3').icms.toString()).toBe('0.18');
+    expect(tributosDaUf('SP', new Decimal(150), 'B2').icms.toString()).toBe('0.18');
+    expect(tributosDaUf('SC', new Decimal(100), 'B3').icms.toString()).toBe('0.17');
   });
 
   it('o ICMS muda com a UF; PIS e COFINS são a média nacional', () => {
-    const maranhao = tributosDaUf('MA', new Decimal(300));
+    const maranhao = tributosDaUf('MA', new Decimal(300), 'B1');
     expect(maranhao.icms.toString()).toBe('0.23');
     expect([maranhao.pis.toString(), maranhao.cofins.toString()]).toEqual(['0.01', '0.045']);
   });
 
   it('UF desconhecida é erro', () => {
-    expect(() => tributosDaUf('XX', new Decimal(100))).toThrow(/UF sem tributos/);
+    expect(() => tributosDaUf('XX', new Decimal(100), 'B1')).toThrow(/UF sem tributos/);
   });
 
   it('recusa o arquivo sem uma das UFs', () => {

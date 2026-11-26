@@ -1,7 +1,7 @@
 {
   "_type": "export",
   "__export_format": 4,
-  "__export_date": "2026-11-04T12:00:00.000Z",
+  "__export_date": "2026-11-26T00:00:00.000Z",
   "__export_source": "solar-gestao",
   "resources": [
     {
@@ -25,6 +25,7 @@
         "email_admin": "",
         "senha_admin": "",
         "senha_teste": "senha-de-teste-123",
+        "nova_senha_teste": "outra-senha-de-teste-456",
         "execucao": "",
         "token_admin": "",
         "token_gestor": "",
@@ -35,8 +36,12 @@
         "id_cliente": "",
         "id_modulo": "",
         "id_inversor": "",
+        "id_categoria_modulos": "",
+        "id_categoria_inversores": "",
         "id_forma_avista": "",
         "id_proposta": "",
+        "id_item_modulo": "",
+        "id_item_inversor": "",
         "valor_enviado": "",
         "id_versao_2": ""
       },
@@ -130,7 +135,7 @@
       ],
       "authentication": {},
       "preRequestScript": "",
-      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Calcula o sistema e a economia\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.simulacao.dimensionamento.numeroModulos).to.be.above(0);\n  insomnia.expect(corpo.simulacao.indicadores.economiaPrimeiroAno).to.be.above(0);\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"codigo_simulacao\", corpo.simulacao.codigo);\n}",
+      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Calcula o sistema e a economia\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.simulacao.dimensionamento.numeroModulos).to.be.above(0);\n  insomnia.expect(corpo.simulacao.indicadores.economiaPrimeiroAno).to.be.above(0);\n});\n\ninsomnia.test(\"Mostra a bandeira dos últimos meses\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.simulacao.bandeira.ultimosMeses).to.have.lengthOf.at.least(1);\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"codigo_simulacao\", corpo.simulacao.codigo);\n}",
       "metaSortKey": 3,
       "isPrivate": false,
       "settingStoreCookies": false,
@@ -395,11 +400,41 @@
       "modified": 1793793600000,
       "created": 1793793600000,
       "name": "3. Gestão prepara a venda",
-      "description": "Cadastra os equipamentos e confere a forma de pagamento usada no orçamento.",
+      "description": "Confere o mercadológico, cadastra módulo e inversor, a forma de pagamento usada no orçamento e o kit padrão do simulador.",
       "environment": {},
       "environmentPropertyOrder": null,
       "metaSortKey": 3000,
       "_type": "request_group"
+    },
+    {
+      "_id": "req_0000000000000000000000000000002a",
+      "parentId": "fld_00000000000000000000000000000003",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/mercadologico",
+      "name": "Gestor consulta o mercadológico",
+      "description": "Rota: GET /admin/mercadologico\n\nSessão: gestor",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\nconst corpo = insomnia.response.json();\nconst todas = [];\nconst percorrer = (lista) => lista.forEach((categoria) => { todas.push(categoria); percorrer(categoria.subcategorias); });\nif (corpo.categorias) percorrer(corpo.categorias);\nconst modulos = todas.find((categoria) => categoria.nome === \"Módulos fotovoltaicos\");\nconst inversores = todas.find((categoria) => categoria.nome === \"Inversores\");\n\ninsomnia.test(\"Tem as categorias de módulos e de inversores\", () => {\n  insomnia.expect(modulos.nivel).to.equal(2);\n  insomnia.expect(inversores.nivel).to.equal(2);\n});\n\nif (modulos && inversores) {\n  insomnia.environment.set(\"id_categoria_modulos\", modulos.id);\n  insomnia.environment.set(\"id_categoria_inversores\", inversores.id);\n}",
+      "metaSortKey": 1,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
     },
     {
       "_id": "req_0000000000000000000000000000000b",
@@ -412,7 +447,7 @@
       "method": "POST",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"tipo\": \"modulo\",\n  \"fabricante\": \"Teste\",\n  \"modelo\": \"Módulo {{ _.execucao }}\",\n  \"potenciaW\": 550,\n  \"degradacaoAnual\": 0.005,\n  \"preco\": 700\n}"
+        "text": "{\n  \"tipo\": \"modulo\",\n  \"categoriaId\": {{ _.id_categoria_modulos }},\n  \"fabricante\": \"Teste\",\n  \"modelo\": \"Módulo {{ _.execucao }}\",\n  \"potenciaW\": 550,\n  \"degradacaoAnual\": 0.005,\n  \"preco\": 700\n}"
       },
       "parameters": [],
       "headers": [
@@ -428,7 +463,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_modulo\", corpo.equipamento.id);\n}",
-      "metaSortKey": 1,
+      "metaSortKey": 2,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -449,7 +484,7 @@
       "method": "POST",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"tipo\": \"inversor\",\n  \"fabricante\": \"Teste\",\n  \"modelo\": \"Inversor {{ _.execucao }}\",\n  \"potenciaW\": 3000,\n  \"preco\": 3500\n}"
+        "text": "{\n  \"tipo\": \"inversor\",\n  \"categoriaId\": {{ _.id_categoria_inversores }},\n  \"fabricante\": \"Teste\",\n  \"modelo\": \"Inversor {{ _.execucao }}\",\n  \"potenciaW\": 3000,\n  \"preco\": 3500\n}"
       },
       "parameters": [],
       "headers": [
@@ -465,7 +500,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_inversor\", corpo.equipamento.id);\n}",
-      "metaSortKey": 2,
+      "metaSortKey": 3,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -495,7 +530,37 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Tem forma à vista ativa\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.formas.find((f) => f.tipo === 'avista' && f.ativa)).to.be.an('object');\n});\n\nif (insomnia.response.code === 200) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_forma_avista\", corpo.formas.find((f) => f.tipo === 'avista' && f.ativa).id);\n}",
-      "metaSortKey": 3,
+      "metaSortKey": 4,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_0000000000000000000000000000002b",
+      "parentId": "fld_00000000000000000000000000000003",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/kits",
+      "name": "Gestor confere o kit padrão do simulador",
+      "description": "Rota: GET /admin/kits\n\nSessão: gestor",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Há um kit padrão\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.kits.filter((kit) => kit.padrao)).to.have.lengthOf(1);\n});",
+      "metaSortKey": 5,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -511,7 +576,7 @@
       "modified": 1793793600000,
       "created": 1793793600000,
       "name": "4. Orçamento do pedido ao aceite",
-      "description": "O operador atende o pedido do fluxo 1 até o cliente aceitar.",
+      "description": "O operador atende o pedido do fluxo 1 até o cliente aceitar. O orçamento nasce do kit padrão, e a lista troca o módulo e o inversor pelos cadastrados no fluxo 3.",
       "environment": {},
       "environmentPropertyOrder": null,
       "metaSortKey": 4000,
@@ -614,11 +679,11 @@
       "created": 1793793600000,
       "url": "{{ _.base_url }}/api/admin/propostas",
       "name": "Criar o rascunho",
-      "description": "Rota: POST /admin/propostas\n\nSessão: operador",
+      "description": "Rota: POST /admin/propostas\n\nSessão: operador\n\nSem `kitId`, a lista nasce do kit padrão.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"simulacao\": \"{{ _.codigo_simulacao }}\",\n  \"moduloId\": {{ _.id_modulo }},\n  \"inversorId\": {{ _.id_inversor }}\n}"
+        "text": "{\n  \"simulacao\": \"{{ _.codigo_simulacao }}\"\n}"
       },
       "parameters": [],
       "headers": [
@@ -633,8 +698,82 @@
       ],
       "authentication": {},
       "preRequestScript": "",
-      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Nasce em rascunho\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.status).to.equal('rascunho');\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_proposta\", corpo.proposta.id);\n}",
+      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\nconst corpo = insomnia.response.json();\nconst itens = corpo.proposta?.itens ?? [];\nconst modulo = itens.find((item) => item.tipo === \"modulo\");\nconst inversor = itens.find((item) => item.tipo === \"inversor\");\n\ninsomnia.test(\"Nasce em rascunho, com a lista do kit\", () => {\n  insomnia.expect(corpo.proposta.status).to.equal(\"rascunho\");\n  insomnia.expect(modulo.origem).to.equal(\"kit\");\n  insomnia.expect(inversor.origem).to.equal(\"kit\");\n  insomnia.expect(corpo.proposta.documento.itens.length).to.be.above(1);\n});\n\nif (insomnia.response.code === 201) {\n  insomnia.environment.set(\"id_proposta\", corpo.proposta.id);\n  insomnia.environment.set(\"id_item_modulo\", modulo.id);\n  insomnia.environment.set(\"id_item_inversor\", inversor.id);\n}",
       "metaSortKey": 4,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_0000000000000000000000000000002c",
+      "parentId": "fld_00000000000000000000000000000004",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/propostas/{{ _.id_proposta }}/itens/{{ _.id_item_modulo }}",
+      "name": "Trocar o módulo pelo cadastrado",
+      "description": "Rota: PATCH /admin/propostas/:id/itens/:itemId\n\nSessão: operador\n\nO item passa a manual, com a mesma quantidade.",
+      "method": "PATCH",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"equipamentoId\": {{ _.id_modulo }}\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_operador }}"
+        }
+      ],
+      "authentication": {},
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"O módulo cadastrado entra como item manual\", () => {\n  const corpo = insomnia.response.json();\n  const item = corpo.proposta.itens.find((item) => item.id === Number(insomnia.environment.get(\"id_item_modulo\")));\n  insomnia.expect(item.equipamentoId).to.equal(Number(insomnia.environment.get(\"id_modulo\")));\n  insomnia.expect(item.origem).to.equal(\"manual\");\n});",
+      "metaSortKey": 5,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_0000000000000000000000000000002d",
+      "parentId": "fld_00000000000000000000000000000004",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/propostas/{{ _.id_proposta }}/itens/{{ _.id_item_inversor }}",
+      "name": "Trocar o inversor pelo cadastrado",
+      "description": "Rota: PATCH /admin/propostas/:id/itens/:itemId\n\nSessão: operador\n\nO item passa a manual, com a mesma quantidade.",
+      "method": "PATCH",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"equipamentoId\": {{ _.id_inversor }}\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_operador }}"
+        }
+      ],
+      "authentication": {},
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"O inversor cadastrado entra como item manual\", () => {\n  const corpo = insomnia.response.json();\n  const item = corpo.proposta.itens.find((item) => item.id === Number(insomnia.environment.get(\"id_item_inversor\")));\n  insomnia.expect(item.equipamentoId).to.equal(Number(insomnia.environment.get(\"id_inversor\")));\n  insomnia.expect(item.origem).to.equal(\"manual\");\n});",
+      "metaSortKey": 6,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -671,7 +810,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Valor final menor que o calculado\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.precos.investimento).to.be.below(corpo.proposta.precos.calculado);\n});",
-      "metaSortKey": 5,
+      "metaSortKey": 7,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -708,7 +847,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});",
-      "metaSortKey": 6,
+      "metaSortKey": 8,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -738,7 +877,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Status enviada\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.status).to.equal('enviada');\n});\n\nif (insomnia.response.code === 200) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"valor_enviado\", corpo.proposta.investimento);\n}",
-      "metaSortKey": 7,
+      "metaSortKey": 9,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -775,7 +914,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 409\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(409);\n});\n\ninsomnia.test(\"Erro PROPOSTA_CONGELADA\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.error.code).to.equal(\"PROPOSTA_CONGELADA\");\n});",
-      "metaSortKey": 8,
+      "metaSortKey": 10,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -811,8 +950,8 @@
       ],
       "authentication": {},
       "preRequestScript": "",
-      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Status aceita, com o mesmo valor\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.status).to.equal('aceita');\n  insomnia.expect(corpo.proposta.investimento).to.equal(insomnia.environment.get('valor_enviado'));\n});",
-      "metaSortKey": 9,
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Status aceita, com o mesmo valor\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.status).to.equal('aceita');\n  insomnia.expect(corpo.proposta.investimento).to.equal(Number(insomnia.environment.get('valor_enviado')));\n});",
+      "metaSortKey": 11,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -842,7 +981,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Valor aceito no mês\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.painel.valorAceitoNoMes).to.be.above(0);\n});",
-      "metaSortKey": 10,
+      "metaSortKey": 12,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -890,7 +1029,7 @@
       ],
       "authentication": {},
       "preRequestScript": "",
-      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Versão 2 em rascunho\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.versao).to.equal(2);\n  insomnia.expect(corpo.proposta.status).to.equal('rascunho');\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_versao_2\", corpo.proposta.id);\n}",
+      "afterResponseScript": "insomnia.test(\"Status 201\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(201);\n});\n\ninsomnia.test(\"Versão 2 em rascunho\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.proposta.versao).to.equal(2);\n  insomnia.expect(corpo.proposta.status).to.equal('rascunho');\n});\n\ninsomnia.test(\"Copia a lista editada\", () => {\n  const corpo = insomnia.response.json();\n  const produtos = corpo.proposta.itens.map((item) => item.equipamentoId);\n  insomnia.expect(produtos).to.include(Number(insomnia.environment.get(\"id_modulo\")));\n  insomnia.expect(produtos).to.include(Number(insomnia.environment.get(\"id_inversor\")));\n});\n\nif (insomnia.response.code === 201) {\n  const corpo = insomnia.response.json();\n  insomnia.environment.set(\"id_versao_2\", corpo.proposta.id);\n}",
       "metaSortKey": 1,
       "isPrivate": false,
       "settingStoreCookies": false,
@@ -992,7 +1131,7 @@
       ],
       "authentication": {},
       "preRequestScript": "",
-      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Lista as três importações\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.importacoes).to.have.lengthOf.at.least(3);\n});",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Lista as quatro importações\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.importacoes).to.have.lengthOf.at.least(4);\n});",
       "metaSortKey": 1,
       "isPrivate": false,
       "settingStoreCookies": false,
@@ -1034,16 +1173,280 @@
       "_type": "request"
     },
     {
-      "_id": "fld_00000000000000000000000000000007",
+      "_id": "fld_00000000000000000000000000000008",
       "parentId": "__WORKSPACE_ID__",
       "modified": 1793793600000,
       "created": 1793793600000,
-      "name": "7. Limpeza",
-      "description": "Desativa o que foi criado. Cliente, simulação e orçamento continuam no banco, porque não há rota para apagá-los.",
+      "name": "7. Conta e dados do titular",
+      "description": "A equipe abre a simulação completa, a gestão atende o titular dos dados e o gestor troca a própria senha.",
       "environment": {},
       "environmentPropertyOrder": null,
       "metaSortKey": 7000,
       "_type": "request_group"
+    },
+    {
+      "_id": "req_00000000000000000000000000000022",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/simulacoes/{{ _.codigo_simulacao }}",
+      "name": "Equipe abre a simulação completa",
+      "description": "Rota: GET /admin/simulacoes/:codigo\n\nSessão: operador",
+      "method": "GET",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_operador }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 1,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Traz as premissas e o cliente\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.simulacao.premissas.distribuidora).to.be.an('string');\n  insomnia.expect(corpo.simulacao.cliente.id).to.equal(Number(insomnia.environment.get(\"id_cliente\")));\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000023",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/clientes/{{ _.id_cliente }}/dados",
+      "name": "Gestão exporta os dados do titular",
+      "description": "Rota: GET /admin/clientes/:id/dados\n\nSessão: gestor",
+      "method": "GET",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 2,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Traz o cadastro e as simulações\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.cliente.email).to.equal(\"cliente.\" + insomnia.environment.get(\"execucao\") + \"@teste.local\");\n  insomnia.expect(corpo.simulacoes).to.have.lengthOf(1);\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000024",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/simulacoes/limpeza?diasSemPedido=30",
+      "name": "Gestão confere a limpeza antes de rodar",
+      "description": "Rota: GET /admin/simulacoes/limpeza\n\nSessão: gestor",
+      "method": "GET",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 3,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Conta as simulações sem pedido\", () => {\n  const corpo = insomnia.response.json();\n  insomnia.expect(corpo.quantidade).to.be.at.least(0);\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000025",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/usuarios/{{ _.id_gestor }}",
+      "name": "Gestor não muda o próprio papel",
+      "description": "Rota: PATCH /admin/usuarios/:id\n\nSessão: gestor",
+      "method": "PATCH",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"papel\": \"operador\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 4,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 409\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(409);\n});\n\ninsomnia.test(\"Código ALTERACAO_DO_PROPRIO_PAPEL\", () => {\n  insomnia.expect(insomnia.response.json().error.code).to.equal('ALTERACAO_DO_PROPRIO_PAPEL');\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000026",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/auth/senha",
+      "name": "Gestor troca a própria senha",
+      "description": "Rota: POST /auth/senha\n\nSessão: gestor\n\nAs outras sessões do gestor deixam de valer; a desta requisição volta com um token novo.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"senhaAtual\": \"{{ _.senha_teste }}\",\n  \"novaSenha\": \"{{ _.nova_senha_teste }}\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 5,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 204\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(204);\n});\n\nconst cabecalho = insomnia.response.headers.find((h) => String(h.key).toLowerCase() === 'set-cookie');\n\nif (cabecalho) insomnia.environment.set(\"token_gestor\", /sessao=([^;]+)/.exec(cabecalho.value)[1]);",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000027",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/auth/me",
+      "name": "A sessão nova continua",
+      "description": "Rota: GET /auth/me\n\nSessão: gestor",
+      "method": "GET",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 6,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});\n\ninsomnia.test(\"Continua como gestor\", () => {\n  insomnia.expect(insomnia.response.json().usuario.papel).to.equal('gestor');\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "req_00000000000000000000000000000028",
+      "parentId": "fld_00000000000000000000000000000008",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/auth/login",
+      "name": "A senha antiga não entra mais",
+      "description": "Rota: POST /auth/login\n\nSem sessão\n\nConta como uma tentativa no limite de login.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"email\": \"gestor.{{ _.execucao }}@teste.local\",\n  \"senha\": \"{{ _.senha_teste }}\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 7,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 401\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(401);\n});",
+      "_type": "request"
+    },
+    {
+      "_id": "fld_00000000000000000000000000000007",
+      "parentId": "__WORKSPACE_ID__",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "name": "8. Limpeza",
+      "description": "Exclui o cliente de teste com a simulação e o orçamento, desativa os equipamentos e exclui os usuários. Equipamentos e usuários ficam desativados no banco, ligados ao histórico.",
+      "environment": {},
+      "environmentPropertyOrder": null,
+      "metaSortKey": 8000,
+      "_type": "request_group"
+    },
+    {
+      "_id": "req_00000000000000000000000000000029",
+      "parentId": "fld_00000000000000000000000000000007",
+      "modified": 1793793600000,
+      "created": 1793793600000,
+      "url": "{{ _.base_url }}/api/admin/clientes/{{ _.id_cliente }}",
+      "name": "Excluir o cliente de teste",
+      "description": "Rota: DELETE /admin/clientes/:id\n\nSessão: gestor",
+      "method": "DELETE",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Cookie",
+          "value": "sessao={{ _.token_gestor }}"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 1,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "preRequestScript": "",
+      "afterResponseScript": "insomnia.test(\"Status 204\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(204);\n});",
+      "_type": "request"
     },
     {
       "_id": "req_0000000000000000000000000000001d",
@@ -1072,7 +1475,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});",
-      "metaSortKey": 1,
+      "metaSortKey": 2,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -1109,7 +1512,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 200\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(200);\n});",
-      "metaSortKey": 2,
+      "metaSortKey": 3,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -1139,7 +1542,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 204\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(204);\n});",
-      "metaSortKey": 3,
+      "metaSortKey": 4,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -1169,7 +1572,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 401\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(401);\n});",
-      "metaSortKey": 4,
+      "metaSortKey": 5,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,
@@ -1199,7 +1602,7 @@
       "authentication": {},
       "preRequestScript": "",
       "afterResponseScript": "insomnia.test(\"Status 204\", () => {\n  insomnia.expect(insomnia.response.code).to.equal(204);\n});",
-      "metaSortKey": 5,
+      "metaSortKey": 6,
       "isPrivate": false,
       "settingStoreCookies": false,
       "settingSendCookies": false,

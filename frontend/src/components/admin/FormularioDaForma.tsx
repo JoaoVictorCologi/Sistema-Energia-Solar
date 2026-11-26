@@ -46,6 +46,8 @@ export function FormularioDaForma({ forma, aoSalvar }: { forma?: FormaDePagament
   const mudar = (mudanca: Partial<Campos>) => setCampos((atual) => ({ ...atual, ...mudanca }));
   const avista = campos.tipo === 'avista';
   const prefixo = forma ? `forma-${forma.id}` : 'forma-nova';
+  const camposExibidos = [...(forma ? [] : ['tipo']), 'nome', 'ativa',
+    ...(avista ? ['descontoAvista'] : ['taxaMensal', 'parcelasMinimas', 'parcelasMaximas', 'entradaMinima', 'carenciaMaximaDias'])];
 
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -69,8 +71,8 @@ export function FormularioDaForma({ forma, aoSalvar }: { forma?: FormaDePagament
           <CampoDeTexto id={`${prefixo}-carencia`} rotulo="Carência máxima (dias)" inputMode="numeric" value={campos.carenciaMaximaDias} erro={erro?.campos.carenciaMaximaDias} onChange={(evento) => mudar({ carenciaMaximaDias: evento.target.value })} />
         </div>
       )}
-      <CaixaDeAceite id={`${prefixo}-ativa`} marcado={campos.ativa} aoMudar={(ativa) => mudar({ ativa })} erro={erro?.campos.ativa}>Ativa: aparece no simulador e nos orçamentos</CaixaDeAceite>
-      {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+      <CaixaDeAceite id={`${prefixo}-ativa`} marcado={campos.ativa} aoMudar={(ativa) => mudar({ ativa })} erro={erro?.campos.ativa}>Ativa: aparece nos orçamentos</CaixaDeAceite>
+      {mensagemGeral(erro, camposExibidos) && <Aviso>{mensagemGeral(erro, camposExibidos)}</Aviso>}
       <button type="submit" disabled={ocupado} className={classeDoBotaoSecundario + ' self-start'}>{ocupado ? 'Salvando…' : forma ? 'Salvar forma' : 'Cadastrar forma'}</button>
     </form>
   );

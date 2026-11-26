@@ -1,5 +1,5 @@
 // Premissas técnicas que não têm API (Lei 14.300, PR, telhado), versionadas no Git. Os impostos têm validação própria.
-// Valores comerciais (margem, instalação, custo de referência) ficam no banco, editados no painel.
+// Valores comerciais (margem, mão de obra no orçamento, validade, limite de desconto) ficam no banco, editados no painel.
 // O arquivo é validado ao carregar: um valor fora da faixa impede o backend de subir.
 import { Decimal } from 'decimal.js';
 import { z } from 'zod';
@@ -19,8 +19,6 @@ const simultaneidadePorPerfil = z.object({ padrao: umaSimultaneidade, noite: uma
 
 const esquemaParametros = z.object({
   versao: z.string().min(1),
-  // Distribuidora das contas reais que calibram PR e simultaneidade; `calibrada` só depois de conferir as contas.
-  calibracao: z.object({ calibrada: z.boolean(), cnpj: z.string().regex(/^\d{14}$/, 'CNPJ com 14 números'), sigla: z.string().min(1) }),
   fioBPercentualPorAno: z.record(z.string().regex(/^\d{4}$/), fracao),
   consumoMinimoKwh: z.object({
     monofasico: decimal('0', '1000'),
@@ -33,17 +31,15 @@ const esquemaParametros = z.object({
   coberturaAlvo: decimal('0.5', '1.2'),
   horizonteAnos: z.number().int().min(1).max(40),
   validadeDosCreditosMeses: z.number().int().min(1).max(120),
-  moduloReferencia: z.object({ potenciaW: decimal('100', '800') }),
-  inversoresReferenciaKw: z.array(decimal('0.5', '1000')).min(1),
   operacaoManutencaoAnual: decimal('0', '0.03'),
-  trocaDoInversor: z.object({ ano: z.number().int().min(10).max(15), fracaoDoInvestimento: decimal('0', '0.5') }),
-  coberturaMaximaSobreConsumoAtual: decimal('1', '2'),
+  trocaDoInversor: z.object({ ano: z.number().int().min(10).max(15) }),
+  avisosDoOrcamento: z.object({ geracaoAcimaDoConsumo: decimal('1', '3'), geracaoAbaixoDoConsumo: decimal('0.1', '1') }),
   telhado: z.object({
     areaPorModuloM2: decimal('1', '10'),
     horasDeSol: z.object({ diaTodo: fatorDeTelhado, de6a8: fatorDeTelhado, de4a6: fatorDeTelhado, menosDe4: fatorDeTelhado }),
     orientacao: z.object({
       norte: fatorDeTelhado, nordeste: fatorDeTelhado, noroeste: fatorDeTelhado, leste: fatorDeTelhado, oeste: fatorDeTelhado,
-      sudeste: fatorDeTelhado, sudoeste: fatorDeTelhado, sul: fatorDeTelhado, plano: fatorDeTelhado,
+      sudeste: fatorDeTelhado, sudoeste: fatorDeTelhado, sul: fatorDeTelhado,
     }),
     inclinacao: z.object({ plano: fatorDeTelhado, pouca: fatorDeTelhado, media: fatorDeTelhado, muita: fatorDeTelhado }),
   }),

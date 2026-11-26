@@ -20,8 +20,11 @@ export const NOMES_DA_ORIENTACAO: Record<Orientacao, string> = {
   sudeste: 'Sudeste', sudoeste: 'Sudoeste', sul: 'Sul', plano: 'Laje plana',
 };
 
+// No formulário público, a direção sai das opções: superfície plana é respondida pela inclinação.
+export const NOMES_DA_DIRECAO = Object.fromEntries(Object.entries(NOMES_DA_ORIENTACAO).filter(([valor]) => valor !== 'plano')) as Record<Exclude<Orientacao, 'plano'>, string>;
+
 export const NOMES_DA_INCLINACAO: Record<Inclinacao, string> = {
-  plano: 'Quase plano (até 5°)',
+  plano: 'Plano ou quase plano (até 5°), como laje',
   pouca: 'Pouca inclinação (5° a 10°)',
   media: 'Inclinação comum (10° a 30°)',
   muita: 'Bem inclinado (mais de 30°)',

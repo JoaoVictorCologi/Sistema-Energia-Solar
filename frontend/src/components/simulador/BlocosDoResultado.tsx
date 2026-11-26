@@ -1,16 +1,9 @@
 import { TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { AlertaDaSimulacao, OrigemDaPremissa, Simulacao } from '../../services/api.ts';
-import { formatarAnos, formatarData, formatarNumero, formatarPercentual, formatarReais, rotuloDoMes } from '../../utils/formatar.ts';
+import type { AlertaDaSimulacao, OrigemDaPremissa, ResultadoCompleto, Simulacao } from '../../services/api.ts';
+import { formatarAnos, formatarData, formatarNumero, formatarPercentual, formatarReais, formatarTarifa, rotuloDoMes } from '../../utils/formatar.ts';
 
-// Peças comuns ao resultado público da simulação e ao orçamento da área restrita.
-
-// Os alertas de inversor (razão CC/CA, ceifamento, sem inversor compatível) são técnicos e aparecem apenas no orçamento.
-const ALERTAS_DO_VISITANTE = [
-  'CONSUMO_ABAIXO_DO_MINIMO', 'CREDITOS_VENCIDOS', 'TIR_NAO_CALCULAVEL', 'TARIFA_DESATUALIZADA',
-  'FIO_B_DA_VIGENCIA_ANTERIOR', 'PREMISSAS_NAO_CALIBRADAS', 'ESTIMATIVA_FORA_DA_REGIAO_CALIBRADA',
-  'CONTA_FORA_DO_ESPERADO', 'AREA_INSUFICIENTE', 'VISITA_TECNICA_RECOMENDADA', 'AMPLIACAO_LIMITADA',
-];
+// Peças comuns ao resultado público da simulação e às telas da equipe (detalhe da simulação e orçamento).
 
 export const NOMES_DA_LIGACAO = { monofasico: 'monofásica', bifasico: 'bifásica', trifasico: 'trifásica' } as const;
 
@@ -22,13 +15,13 @@ export function aumentoPrevistoKwh({ pedido, primeiroAno }: Pick<Simulacao, 'ped
   return aumento > 0 ? aumento : 0;
 }
 
-// `todos`: inclui os alertas técnicos, usados no orçamento.
-export function Alertas({ alertas, todos = false }: { alertas: AlertaDaSimulacao[]; todos?: boolean }) {
-  const visiveis = todos ? alertas : alertas.filter((alerta) => ALERTAS_DO_VISITANTE.includes(alerta.codigo));
-  if (visiveis.length === 0) return null;
+// Mostra todos os que chegam: a API já escolhe os alertas de cada público. O visitante recebe só os que interessam a ele,
+// e a equipe recebe também os técnicos e os de dados de referência.
+export function Alertas({ alertas, className = 'mt-8' }: { alertas: AlertaDaSimulacao[]; className?: string }) {
+  if (alertas.length === 0) return null;
   return (
-    <ul className="mt-8 flex max-w-3xl flex-col gap-3">
-      {visiveis.map((alerta) => (
+    <ul className={`${className} flex max-w-3xl flex-col gap-3`}>
+      {alertas.map((alerta) => (
         <li key={alerta.codigo} className="flex items-start gap-3 rounded-md border border-brand-orange/50 bg-brand-orange/10 px-4 py-3 text-sm text-brand-ink">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
           <span><span className="sr-only">Atenção: </span>{alerta.mensagem}</span>
@@ -48,9 +41,12 @@ export function Cartao({ rotulo, valor, children }: { rotulo: string; valor: str
   );
 }
 
-export function descreverSistema({ numeroModulos, potenciaModuloW, inversorKw }: Simulacao['dimensionamento']): string {
-  const inversor = inversorKw === null ? 'sem inversor de referência compatível' : `inversor de ${formatarNumero(inversorKw)} kW`;
-  return `${numeroModulos} módulos de ${potenciaModuloW} W e ${inversor}.`;
+// No orçamento, a lista pode ter mais de um modelo de módulo (potência null) e mais de um inversor (inversorKw é a soma).
+export function descreverSistema({ numeroModulos, potenciaModuloW, inversorKw }: ResultadoCompleto['dimensionamento'], numeroDeInversores = 1): string {
+  const modulos = potenciaModuloW === null ? `${numeroModulos} módulos` : `${numeroModulos} módulos de ${potenciaModuloW} W`;
+  const kw = inversorKw === null ? '' : `${formatarNumero(inversorKw, Number.isInteger(inversorKw) ? 0 : 1)} kW`;
+  const inversor = inversorKw === null ? 'sem inversor de referência compatível' : numeroDeInversores > 1 ? `${numeroDeInversores} inversores, somando ${kw}` : `inversor de ${kw}`;
+  return `${modulos} e ${inversor}.`;
 }
 
 export const NOMES_DA_ORIGEM: Record<OrigemDaPremissa, string> = { informado: 'informado', estimado: 'estimado', revisado: 'revisado' };
@@ -68,19 +64,27 @@ function Linha({ termo, origem, children }: { termo: string; origem?: OrigemDaPr
   );
 }
 
-export function ListaDePremissas({ premissas, indicadores }: Pick<Simulacao, 'premissas' | 'indicadores'>) {
+// A ANEEL pode publicar a tarifa sem data de fim.
+const descreverVigencia = ({ inicio, fim }: ResultadoCompleto['premissas']['vigenciaDaTarifa']) =>
+  fim ? `${formatarData(inicio)} a ${formatarData(fim)}` : `Desde ${formatarData(inicio)}, sem data de fim publicada`;
+
+export function ListaDePremissas({ premissas, indicadores }: Pick<ResultadoCompleto, 'premissas' | 'indicadores'>) {
   const { origem } = premissas;
   return (
     <dl className="divide-y divide-border border-y border-border text-sm">
       <Linha termo="Distribuidora">{premissas.distribuidora}</Linha>
-      <Linha termo="Tarifa com impostos" origem={origem?.tributos}>{formatarReais(premissas.tarifaComImpostos)}/kWh</Linha>
-      <Linha termo="Vigência da tarifa (ANEEL)">{formatarData(premissas.vigenciaDaTarifa.inicio)} a {formatarData(premissas.vigenciaDaTarifa.fim)}</Linha>
+      <Linha termo="Tarifa com impostos" origem={origem?.tributos}>{formatarTarifa(premissas.tarifaComImpostos)}/kWh</Linha>
+      <Linha termo="Vigência da tarifa (ANEEL)">{descreverVigencia(premissas.vigenciaDaTarifa)}</Linha>
       <Linha termo="Regra da Lei 14.300">{premissas.regime === 'GD_I' ? 'GD I (sem cobrança de Fio B)' : 'GD II'}</Linha>
       <Linha termo="Fio B (ANEEL)">{formatarNumero(premissas.tarifaSemImpostos.fioB, 6)} R$/kWh</Linha>
+      {premissas.tarifaSemImpostos.adicionalBandeira !== undefined && (
+        <Linha termo="Bandeira tarifária (média de 12 meses)">{formatarNumero(premissas.tarifaSemImpostos.adicionalBandeira, 6)} R$/kWh</Linha>
+      )}
       <Linha termo={origem?.tributos === 'informado' ? 'ICMS tirado da sua conta' : 'ICMS do estado'}>{formatarPercentual(premissas.tributos.icms)}</Linha>
       <Linha termo="Sol médio do município (INPE)">{formatarNumero(premissas.hspMedio, 2)} kWh/m² por dia</Linha>
       {premissas.telhado && <Linha termo="Aproveitamento do sol no telhado" origem={origem?.telhado}>{formatarPercentual(premissas.telhado.fator)}</Linha>}
-      <Linha termo="Aproveitamento do sistema" origem={origem?.performanceRatio}>{formatarPercentual(premissas.performanceRatio)}</Linha>
+      {/* O cliente não informa o aproveitamento: a marca só aparece quando a equipe o revisa no orçamento. */}
+      <Linha termo="Aproveitamento do sistema" origem={origem?.performanceRatio === 'revisado' ? 'revisado' : undefined}>{formatarPercentual(premissas.performanceRatio)}</Linha>
       <Linha termo="Consumo no mesmo horário da geração" origem={origem?.simultaneidade}>{formatarPercentual(premissas.simultaneidade)}</Linha>
       {origem && <Linha termo="Consumo ao longo do ano" origem={origem.consumoMensal}>{origem.consumoMensal === 'informado' ? 'Mês a mês' : 'Média repetida'}</Linha>}
       <Linha termo="Consumo mínimo da ligação">{formatarNumero(premissas.consumoMinimoKwh)} kWh</Linha>

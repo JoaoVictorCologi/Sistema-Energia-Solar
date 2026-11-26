@@ -30,6 +30,7 @@ cp .env.example .env
 | `NODE_ENV` | Não | `development` | `development`, `test` ou `production` |
 | `URL_FRONTEND` | Não | `RENDER_EXTERNAL_URL` ou `http://localhost:5173` | Única origem aceita pelo CORS |
 | `PASTA_DO_FRONTEND` | Não | `../frontend/dist` | Build do site, entregue pelo Express só em produção |
+| `DATABASE_URL_TESTE` | Não | — | Só para `npm run test:integracao`: banco separado, com nome terminado em `_teste` ([testes](testes.md#testes-no-banco-real)) |
 
 Sem uma variável obrigatória, ou com um valor inválido, o servidor não sobe e mostra qual corrigir. Em produção, `NODE_ENV=production` liga o cookie `Secure`, o `trust proxy` e a entrega do site.
 
@@ -53,8 +54,9 @@ Sem estes dados a API sobe, mas o simulador responde `503 SIMULACAO_INDISPONIVEL
 | 3 | `npm run importar -- aneel-distribuidoras` | Liga cada município às suas distribuidoras |
 | 4 | `npm run importar -- aneel-tarifas` | Tarifas e Fio B das distribuidoras ligadas |
 | 5 | `npm run importar -- bcb-indicadores` | IPCA e Selic |
+| 6 | `npm run importar -- aneel-bandeiras` | Bandeira tarifária de cada mês. Sem ela, a simulação considera bandeira verde |
 
-Todos podem rodar de novo: só atualizam. Depois da primeira carga, os passos 3 a 5 rodam sozinhos pelo [agendador](integracoes-e-importacoes.md#importações-agendadas), enquanto o servidor estiver no ar.
+Todos podem rodar de novo: só atualizam. Depois da primeira carga, os passos 3 a 6 rodam sozinhos pelo [agendador](integracoes-e-importacoes.md#importações-agendadas), enquanto o servidor estiver no ar.
 
 ## 5. Primeiro acesso
 
@@ -89,7 +91,8 @@ O site roda em `http://localhost:5173`, a partir da pasta `frontend/`, que tem o
 | Comando | O que faz |
 | --- | --- |
 | `npm run dev` | Servidor em desenvolvimento |
-| `npm test` | Todos os testes, sem banco |
+| `npm test` | Testes de unidade, sem banco |
+| `npm run test:integracao` | Testes no banco real, num banco só para eles |
 | `npm run build` | Confere os tipos e compila para `dist/` |
 | `npm start` | Roda o que foi compilado |
 | `npm run db:migrate` | Aplica as migrations pendentes |
@@ -100,19 +103,32 @@ O site roda em `http://localhost:5173`, a partir da pasta `frontend/`, que tem o
 | `npm run carregar-atlas -- <csv>` | Carrega a irradiação do Atlas |
 | `npm run importar -- <tipo>` | Roda uma importação na hora; sem tipo, lista os disponíveis |
 | `npm run dados-demo` | Cria dados fictícios de demonstração |
+| `npm run resetar-dados -- --confirmar` | Apaga os dados de usuário e volta aos valores iniciais, mantendo os dados de raiz |
 
 ## Dados de demonstração
 
-`npm run dados-demo` cria 5 equipamentos, 8 clientes fictícios, simulações e orçamentos em vários status. Rode depois das cargas, porque ele simula de verdade, e com a forma "À vista" ativa.
+`npm run dados-demo` cria 8 clientes fictícios, simulações e orçamentos em vários status, orçados pelo kit padrão. Rode depois das cargas, porque ele simula de verdade, e com a forma "À vista" ativa.
 
-Pode rodar de novo: apaga só o que ele mesmo criou, identificado pelo domínio de e-mail `demo.exemplo.com` e pelo fabricante `Demonstração`. Em produção, recusa-se a rodar sem `--confirmar`.
+Pode rodar de novo: apaga só o que ele mesmo criou, identificado pelo domínio de e-mail `demo.exemplo.com`. Em produção, recusa-se a rodar sem `--confirmar`.
+
+## Voltar aos dados iniciais
+
+Em desenvolvimento, depois de uma mudança grande no cadastro ou no orçamento, os dados antigos podem ficar incoerentes. Para recomeçar sem perder as cargas e importações:
+
+```
+npm run db:migrate
+npm run resetar-dados -- --confirmar
+npm run criar-admin
+```
+
+O reset apaga clientes, simulações, orçamentos, produtos, kits, mercadológico, configuração comercial, formas de pagamento e usuários, e grava de novo os valores iniciais das migrations. Municípios, irradiação, distribuidoras, tarifas, bandeiras, indicadores e o cache de CEP ficam ([dados de raiz](banco-de-dados.md#dados-de-raiz-e-dados-de-usuário)). Sem `--confirmar`, não apaga nada.
 
 ## Problemas comuns
 
 | Sintoma | Causa provável | Solução |
 | --- | --- | --- |
 | `Configuração inválida no backend/.env` | Variável ausente ou inválida | A mensagem diz qual corrigir |
-| `503 SIMULACAO_INDISPONIVEL` | Falta tarifa, Fio B, irradiação ou indicador | Rode os passos da seção 4 |
+| `503 SIMULACAO_INDISPONIVEL` | Falta tarifa, Fio B, irradiação, indicador ou kit padrão completo | Rode os passos da seção 4 e confira o kit padrão |
 | `422 REGIAO_NAO_ATENDIDA` em todo CEP | Sem vínculo ou tarifa no banco | Rode `aneel-distribuidoras` e depois `aneel-tarifas` |
 | `Nenhuma distribuidora ligada a municípios` | `aneel-tarifas` rodou antes de `aneel-distribuidoras` | Siga a ordem da seção 4 |
 | `503 CEP_INDISPONIVEL` | ViaCEP fora do ar ou lento | Tente de novo em instantes |

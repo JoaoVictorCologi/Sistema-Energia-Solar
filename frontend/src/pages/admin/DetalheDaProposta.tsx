@@ -4,15 +4,20 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { Ajustes } from '../../components/admin/orcamento/Ajustes.tsx';
 import { Condicoes } from '../../components/admin/orcamento/Condicoes.tsx';
 import { DocumentoDoOrcamento } from '../../components/admin/orcamento/DocumentoDoOrcamento.tsx';
-import { EquipamentosERevisao } from '../../components/admin/orcamento/EquipamentosERevisao.tsx';
 import { HistoricoEVersoes } from '../../components/admin/orcamento/HistoricoEVersoes.tsx';
+import { ItensDoOrcamento } from '../../components/admin/orcamento/ItensDoOrcamento.tsx';
+import { kitsDisponiveis, nomeDoKit } from '../../components/admin/orcamento/kitsDoOrcamento.ts';
+import { RevisaoDasPremissas } from '../../components/admin/orcamento/RevisaoDasPremissas.tsx';
 import { Aviso, BotaoComConfirmacao, Cartao, classeDoBotaoPerigoso, classeDoBotaoSecundario, EstadoDaCarga, ROTULOS_DO_STATUS, SeloDeStatus, Titulo } from '../../components/admin/Pecas.tsx';
-import { CampoDeAreaDeTexto } from '../../components/formulario/Campos.tsx';
+import { CampoDeAreaDeTexto, CampoDeSelecao } from '../../components/formulario/Campos.tsx';
+import { NOMES_DA_MAO_DE_OBRA } from '../../dados/cadastro.ts';
 import { useCarregar } from '../../hooks/useCarregar.ts';
 import { mensagemGeral, useAcao } from '../../hooks/useAcao.ts';
 import { useTituloDaPagina } from '../../hooks/useTituloDaPagina.ts';
-import { buscarProposta, criarNovaVersao, duplicarProposta, editarProposta, enviarProposta, excluirProposta, mudarStatusDaProposta, type Proposta, type StatusDaProposta } from '../../services/api.ts';
-import { formatarData, formatarReais } from '../../utils/formatar.ts';
+import {
+  buscarProposta, criarNovaVersao, duplicarProposta, editarProposta, enviarProposta, excluirProposta, listarKits, mudarStatusDaProposta, type Proposta, type StatusDaProposta,
+} from '../../services/api.ts';
+import { formatarData, formatarPercentual, formatarReais } from '../../utils/formatar.ts';
 
 const BotaoDeImprimir = ({ rotulo }: { rotulo: string }) => (
   <button type="button" onClick={() => window.print()} className={classeDoBotaoSecundario}><Printer aria-hidden="true" className="size-4" /> {rotulo}</button>
@@ -59,7 +64,7 @@ function ResumoDoPreco({ proposta, children }: { proposta: Proposta; children: R
   return (
     <Cartao className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <SeloDeStatus status={proposta.status} />
+        <SeloDeStatus status={proposta.status} vencida={proposta.vencida} />
         <div className="flex flex-wrap gap-2">{children}</div>
       </div>
       <dl className="grid gap-4 text-sm sm:grid-cols-3">
@@ -73,17 +78,20 @@ function ResumoDoPreco({ proposta, children }: { proposta: Proposta; children: R
   );
 }
 
-// Uso interno: a margem não vai para o documento entregue ao cliente.
+// Uso interno: custo e margem não vão para o documento entregue ao cliente.
 function ComposicaoDoPreco({ proposta }: { proposta: Proposta }) {
   const { precos, configuracaoUsada } = proposta;
-  const itens = [['Módulos', precos.modulos], ['Inversor', precos.inversor], ['Instalação', precos.instalacao], ['Margem', precos.margem]] as const;
+  const margem = configuracaoUsada ? `Margem de ${formatarPercentual(configuracaoUsada.margem)}` : 'Margem';
+  const itens = ([['Custo dos itens', precos.subtotal], [margem, precos.margem], ['Preço calculado', precos.calculado]] as const)
+    .filter((item): item is readonly [string, number] => item[1] !== undefined);
+  const maoDeObra = configuracaoUsada?.maoDeObraNoOrcamento;
   return (
     <details>
       <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-brand-blue">Composição do preço (uso interno)</summary>
-      <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-4">
+      <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-3">
         {itens.map(([rotulo, valor]) => <div key={rotulo}><dt className="text-muted-foreground">{rotulo}</dt><dd className="font-medium tabular-nums">{formatarReais(valor)}</dd></div>)}
       </dl>
-      {configuracaoUsada && <p className="mt-2 text-xs text-muted-foreground">Calculado com a configuração comercial do dia: instalação de {formatarReais(configuracaoUsada.instalacaoPorKwp)} por kWp.</p>}
+      {maoDeObra && <p className="mt-2 text-xs text-muted-foreground">Mão de obra no documento do cliente: {NOMES_DA_MAO_DE_OBRA[maoDeObra].toLowerCase()}, pela configuração comercial do cálculo.</p>}
     </details>
   );
 }
@@ -92,7 +100,8 @@ function Editor({ proposta, aoAtualizar }: { proposta: Proposta; aoAtualizar: (p
   return (
     <div className="flex flex-col gap-6 print:hidden">
       <AcoesDoRascunho proposta={proposta} aoAtualizar={aoAtualizar} />
-      <EquipamentosERevisao proposta={proposta} aoAtualizar={aoAtualizar} />
+      <ItensDoOrcamento proposta={proposta} aoAtualizar={aoAtualizar} />
+      <RevisaoDasPremissas proposta={proposta} aoAtualizar={aoAtualizar} />
       <Ajustes proposta={proposta} aoAtualizar={aoAtualizar} />
       <Condicoes proposta={proposta} aoAtualizar={aoAtualizar} />
       <Observacoes proposta={proposta} aoAtualizar={aoAtualizar} />
@@ -142,7 +151,7 @@ function Observacoes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtualiza
   return (
     <Cartao className="flex flex-col gap-3">
       <CampoDeAreaDeTexto id="orcamento-observacoes" rotulo="Observações internas" value={texto} erro={erro?.campos.observacoes} ajuda="Só a equipe vê. Não vão na impressão." onChange={(evento) => setTexto(evento.target.value)} />
-      {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+      {mensagemGeral(erro, ['observacoes']) && <Aviso>{mensagemGeral(erro, ['observacoes'])}</Aviso>}
       <div className="flex items-center gap-3">
         <button type="button" onClick={salvar} disabled={ocupado} className={classeDoBotaoSecundario}>{ocupado ? 'Salvando…' : 'Salvar observações'}</button>
         {salvo && <span role="status" className="text-sm text-muted-foreground">Salvas.</span>}
@@ -152,7 +161,6 @@ function Observacoes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtualiza
 }
 
 function AcoesDoEnviado({ proposta, aoAtualizar }: { proposta: Proposta; aoAtualizar: (proposta: Proposta) => void }) {
-  const navegar = useNavigate();
   const { executar, ocupado, erro } = useAcao();
   // Orçamento vencido não pode ser aceito: o caminho é criar uma nova versão.
   const status = (['enviada', 'aceita', 'recusada'] as const).filter((item) => item !== proposta.status && !(item === 'aceita' && proposta.vencida));
@@ -162,21 +170,48 @@ function AcoesDoEnviado({ proposta, aoAtualizar }: { proposta: Proposta; aoAtual
     if (salva) aoAtualizar(salva);
   }
 
-  async function copiar(criar: (id: number) => Promise<Proposta>) {
-    const nova = await executar(() => criar(proposta.id));
-    if (nova) navegar(`/admin/propostas/${nova.id}`);
-  }
-
   return (
-    <div className="print:hidden">
+    <div className="flex flex-col gap-6 print:hidden">
       <ResumoDoPreco proposta={proposta}>
         {status.map((item) => <button key={item} type="button" onClick={() => mudar(item)} disabled={ocupado} className={classeDoBotaoSecundario}>Marcar como {ROTULOS_DO_STATUS[item].toLowerCase()}</button>)}
-        <button type="button" onClick={() => copiar(criarNovaVersao)} disabled={ocupado} className={classeDoBotaoSecundario}><FilePlus2 aria-hidden="true" className="size-4" /> Nova versão</button>
-        <button type="button" onClick={() => copiar(duplicarProposta)} disabled={ocupado} className={classeDoBotaoSecundario}><CopyPlus aria-hidden="true" className="size-4" /> Duplicar</button>
         <button type="button" onClick={() => window.print()} className="site-button min-h-11"><Printer aria-hidden="true" className="size-4" /> Imprimir ou salvar PDF</button>
         {proposta.vencida && <p className="w-full text-right text-sm font-semibold text-muted-foreground">Validade vencida: para o cliente aceitar, crie uma nova versão.</p>}
         {mensagemGeral(erro) && <div className="w-full"><Aviso>{mensagemGeral(erro)}</Aviso></div>}
       </ResumoDoPreco>
+      <CopiasDoOrcamento proposta={proposta} />
     </div>
+  );
+}
+
+// Sem kit, a cópia leva a lista deste orçamento, com as edições; com kit, a lista nasce dele. As duas abrem em rascunho, com os preços do dia.
+function CopiasDoOrcamento({ proposta }: { proposta: Proposta }) {
+  const navegar = useNavigate();
+  const kits = useCarregar(listarKits, 'kits-das-copias');
+  const [kitId, setKitId] = useState('');
+  const { executar, ocupado, erro } = useAcao();
+
+  async function copiar(criar: (id: number, kitId?: number) => Promise<Proposta>) {
+    const nova = await executar(() => criar(proposta.id, kitId ? Number(kitId) : undefined));
+    if (nova) navegar(`/admin/propostas/${nova.id}`);
+  }
+
+  return (
+    <Cartao className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-heading text-lg font-medium text-brand-blue">Nova versão ou cópia</h2>
+        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">A nova versão refaz este orçamento para o mesmo cliente; a cópia é outro orçamento, para comparar opções. As duas abrem em rascunho, com os preços do dia.</p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-full sm:w-80">
+          <CampoDeSelecao id="copia-kit" rotulo="Lista de itens" value={kitId} onChange={(evento) => setKitId(evento.target.value)}>
+            <option value="">A deste orçamento, com as edições</option>
+            {kitsDisponiveis(kits.dados ?? []).map((kit) => <option key={kit.id} value={kit.id}>Refeita pelo kit {nomeDoKit(kit)}</option>)}
+          </CampoDeSelecao>
+        </div>
+        <button type="button" onClick={() => copiar(criarNovaVersao)} disabled={ocupado} className={classeDoBotaoSecundario}><FilePlus2 aria-hidden="true" className="size-4" /> Nova versão</button>
+        <button type="button" onClick={() => copiar(duplicarProposta)} disabled={ocupado} className={classeDoBotaoSecundario}><CopyPlus aria-hidden="true" className="size-4" /> Duplicar</button>
+      </div>
+      {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+    </Cartao>
   );
 }

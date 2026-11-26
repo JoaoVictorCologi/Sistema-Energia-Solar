@@ -28,7 +28,7 @@ A configuração é estrita e usa `verbatimModuleSyntax` e `erasableSyntaxOnly`:
 
 ## Estilos
 
-Use as classes do Tailwind e os tokens de `src/tokens.css`, sem cores soltas em novos componentes. A exceção são os gráficos e as ilustrações em SVG, que recebem a cor por propriedade. Detalhes em [Identidade visual](identidade-visual.md).
+Use as classes do Tailwind e os tokens de `src/tokens.css`, sem cores soltas em novos componentes. As exceções são os gráficos e as ilustrações em SVG, que recebem a cor por propriedade, e as cores oficiais das bandeiras tarifárias. Detalhes em [Identidade visual](identidade-visual.md).
 
 O desenho é pensado primeiro para o celular. Nenhuma tela pode ter rolagem lateral em 360 px: tabelas largas ficam em um contêiner com `overflow-x-auto`.
 
@@ -59,6 +59,10 @@ Antes de criar algo novo, veja se já existe.
 | `Tabela` e `Paginacao` | Listas |
 | `BotaoComConfirmacao` | Ação que não dá para desfazer |
 
+### Links para seções: `src/components/LinkParaSecao.tsx`
+
+Para saltar a uma seção da mesma página, como “Quero minha proposta” no resultado, use `LinkParaSecao` com o `id` da seção. Uma âncora comum (`href="#proposta"`) cria uma entrada nova no histórico, sem o estado da navegação, e as telas que dependem dele perdem os dados. A peça rola até a seção e leva o foco para ela, sem navegar. A seção de destino precisa de `tabIndex={-1}`.
+
 ### Hooks: `src/hooks/`
 
 | Hook | Uso |
@@ -71,9 +75,11 @@ Antes de criar algo novo, veja se já existe.
 
 | Arquivo | Funções |
 | --- | --- |
-| `formatar.ts` | `formatarReais`, `formatarReaisCurto`, `formatarNumero`, `formatarPercentual`, `formatarAnos`, `rotuloDoMes`, `formatarData`, `formatarDataEHora`, `formatarDiaDoInstante` |
+| `formatar.ts` | `formatarReais`, `formatarReaisCurto`, `formatarNumero`, `formatarPercentual`, `formatarTarifa`, `formatarAnos`, `rotuloDoMes`, `formatarData`, `formatarDataEHora`, `formatarDiaDoInstante` |
+| `meses.ts` | `lerMes`, `escreverMes`, `mesesParaTras`, `mesesPossiveisDaConta`: meses `AAAA-MM` na ordem da conta de luz |
 | `numeros.ts` | `lerNumero`, `lerNumeroOpcional`, `percentualParaFracao`, `fracaoParaCampo` |
 | `papeis.ts` | `temAcesso`, `ehDaEquipe`, `ROTULOS_DO_PAPEL` |
+| `mercadologico.ts` | `categoriasDeProduto`: as categorias que recebem produto, com o caminho “Departamento › Categoria” |
 
 ## Acessibilidade
 

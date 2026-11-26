@@ -25,7 +25,8 @@ export interface SituacaoDaImportacao {
 // Erros previstos (fonte fora do ar, dado recusado) vão para a tela; o resto fica só no log do servidor.
 function mensagemDoErro(erro: unknown): string {
   if (erro instanceof ErroDeIntegracao || erro instanceof ErroDeImportacao) return erro.message;
-  console.error(erro);
+  // Só a pilha: o objeto do erro pode trazer dados do banco ou da resposta da fonte.
+  console.error(erro instanceof Error ? erro.stack : 'Erro não identificado na importação');
   return 'Erro inesperado na importação; detalhes no log do servidor.';
 }
 
@@ -62,6 +63,12 @@ export async function listarSituacaoDasImportacoes(agora = new Date()): Promise<
       desatualizada: !ultimoSucessoEm || agora.getTime() - new Date(ultimoSucessoEm).getTime() > PRAZO_PARA_DESATUALIZADA_MS,
     };
   });
+}
+
+// Início da última tentativa de cada tipo, com qualquer resultado.
+export async function buscarUltimasTentativas(): Promise<Map<string, Date>> {
+  const ultimas = await listarUltimasImportacoes();
+  return new Map(ultimas.map((importacao) => [importacao.tipo, importacao.iniciada_em]));
 }
 
 export async function executarImportacaoAgora(tipo: string): Promise<ImportacaoResumo> {

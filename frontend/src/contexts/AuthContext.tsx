@@ -8,6 +8,7 @@ interface ValorDoAuth {
   carregando: boolean;
   entrar: (email: string, senha: string) => Promise<void>;
   sair: () => Promise<void>;
+  recarregarUsuario: () => Promise<void>;
 }
 
 const AuthContext = createContext<ValorDoAuth | null>(null);
@@ -39,7 +40,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUsuario(null);
   }
 
-  return <AuthContext value={{ usuario, carregando, entrar, sair }}>{children}</AuthContext>;
+  // Para quando a própria conta muda por outra tela, como o nome ou o e-mail em Usuários.
+  // Sem conexão, fica o usuário que já estava: a sessão continua valendo, e a próxima carga da página lê de novo.
+  function recarregarUsuario(): Promise<void> {
+    return api.buscarUsuarioLogado().then(setUsuario, () => undefined);
+  }
+
+  return <AuthContext value={{ usuario, carregando, entrar, sair, recarregarUsuario }}>{children}</AuthContext>;
 }
 
 export function useAuth(): ValorDoAuth {

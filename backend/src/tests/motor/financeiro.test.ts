@@ -18,6 +18,15 @@ describe('indicadores financeiros', () => {
     expect(valorPresenteLiquido(EXEMPLO, tir!).abs().lt('0.000001')).toBe(true);
   });
 
+  it('retorno em menos de um ano: TIR acima de 100% ao ano, ainda calculada', () => {
+    // −1000 + 1500/(1 + r) + 1500/(1 + r)² = 0 → r = 118,61% ao ano.
+    const rapido = fluxo(-1000, 1500, 1500);
+    const tir = taxaInternaDeRetorno(rapido);
+
+    expect(tir?.toDecimalPlaces(4).toString()).toBe('1.1861');
+    expect(valorPresenteLiquido(rapido, tir!).abs().lt('0.000001')).toBe(true);
+  });
+
   it('payback simples de 2,0 anos', () => {
     expect(payback(EXEMPLO)?.toString()).toBe('2');
   });

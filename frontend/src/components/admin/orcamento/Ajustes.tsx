@@ -71,7 +71,7 @@ export function Ajustes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtual
         </div>
         <CampoDeTexto id="ajuste-justificativa" rotulo="Justificativa" value={novo.justificativa} erro={erro?.campos.justificativa} onChange={(evento) => mudar({ justificativa: evento.target.value })}
           ajuda={limite === undefined ? 'Obrigatória para descontos acima do limite do painel.' : `Obrigatória quando os descontos somam mais de ${formatarPercentual(limite)} do preço calculado.`} />
-        {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+        {mensagemGeral(erro, ['tipo', 'modo', 'descricao', 'valor', 'justificativa']) && <Aviso>{mensagemGeral(erro, ['tipo', 'modo', 'descricao', 'valor', 'justificativa'])}</Aviso>}
         <button type="submit" disabled={ocupado} className={classeDoBotaoSecundario + ' self-start'}>{ocupado ? 'Recalculando…' : 'Incluir ajuste'}</button>
       </form>
     </Cartao>

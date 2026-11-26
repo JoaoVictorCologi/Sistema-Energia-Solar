@@ -4,12 +4,15 @@
 
 - **Login:** `POST /api/auth/login` confere a senha com bcrypt (custo 12). E-mail errado e senha errada recebem a mesma resposta. A comparação roda mesmo quando o e-mail não existe, para o tempo de resposta não revelar quais e-mails estão cadastrados.
 - **Limite:** 5 tentativas a cada 15 minutos por IP.
-- **Sessão:** JWT (HS256) de 8 horas, que guarda só o id e o papel, sem dados pessoais, assinado com `JWT_SECRET`.
+- **Sessão:** JWT (HS256) de 8 horas, que guarda só o id, o papel e o instante da emissão em milissegundos, sem dados pessoais, assinado com `JWT_SECRET`.
 - **Cookie `sessao`:**
   - `HttpOnly`: o JavaScript da página não lê o token;
   - `SameSite=Lax`: outro site não envia o cookie num POST;
   - `Secure` em produção.
-- **Senhas:** de 10 a 72 caracteres, porque o bcrypt só considera os primeiros 72 bytes. Nunca aparecem na tela, nos logs ou nas respostas: `senha_hash` só é lida na consulta do login.
+- **Senhas:** de 10 a 72 caracteres, porque o bcrypt só considera os primeiros 72 bytes. Nunca aparecem na tela, nos logs ou nas respostas: `senha_hash` só é lida no login e na troca da própria senha.
+
+- **Troca da própria senha:** `POST /api/auth/senha` pede a senha atual, para uma sessão esquecida aberta não bastar para tomar a conta. Tem o mesmo limite do login.
+- **Sessões encerradas:** trocar ou redefinir a senha grava em `usuario.sessoes_validas_desde` o instante da troca, em milissegundos, marcado depois do hash da nova senha. Todo token emitido antes disso deixa de valer na próxima requisição, mesmo se emitido no mesmo segundo. Quem trocou a própria senha recebe um token novo e continua logado. Token sem o instante de emissão, do formato anterior, também deixa de valer.
 
 ## Papéis
 
@@ -26,18 +29,22 @@
 | Ler catálogo, configuração e formas de pagamento | Sim | Sim | Sim |
 | Alterar catálogo, configuração e formas de pagamento | Sim | Sim | Não |
 | Listar, criar, editar e excluir usuários | Sim | Sim | Não |
+| Exportar e excluir os dados de um cliente | Sim | Sim | Não |
+| Limpar simulações sem pedido de proposta | Sim | Sim | Não |
 | Criar ou promover um gestor | Sim | Não | Não |
 | Ver a conta do admin na lista | Sim | Não | Não |
 | Importações de dados | Sim | Não | Não |
 
 Regras sobre contas:
 
-- A conta `admin` não é alterada pela API, nem por ela mesma.
+- A conta `admin` não é alterada pela gestão de usuários, nem por ela mesma; a senha dela se troca em `POST /api/auth/senha`.
+- Ninguém redefine a própria senha pela gestão de usuários (`409 REDEFINICAO_DA_PROPRIA_SENHA`): ela se troca informando a atual.
 - O gestor pode alterar e excluir outros gestores e operadores.
+- Ninguém muda o próprio papel (`409 ALTERACAO_DO_PROPRIO_PAPEL`): um gestor que se rebaixasse perderia a gestão sem volta. O próprio nome e e-mail podem mudar.
 - Ninguém exclui a própria conta (`409 EXCLUSAO_DA_PROPRIA_CONTA`).
 - Excluir desativa a conta: ela segue no histórico, e o e-mail não pode ser usado de novo.
 
-**O papel que vale é o do banco**, lido a cada requisição, não o do token. Excluir ou rebaixar um usuário tem efeito na hora, mesmo com a sessão aberta.
+**O papel que vale é o do banco**, lido a cada requisição, não o do token. Excluir ou rebaixar um usuário tem efeito na hora, mesmo com a sessão aberta. A mesma consulta traz o nome e o e-mail que `GET /api/auth/me` devolve.
 
 ## Proteção das rotas
 
@@ -49,7 +56,7 @@ rotas.patch('/admin/configuracoes-comerciais', autenticar, exigirGestao, validar
 rotas.post('/admin/importacoes/:tipo', autenticar, exigirAdmin, rodarImportacao); // só admin
 ```
 
-- `autenticar` lê o cookie, confere o usuário no banco e põe `{ id, papel }` em `res.locals.usuario`.
+- `autenticar` lê o cookie, confere o usuário no banco e põe `{ id, nome, email, papel }` em `res.locals.usuario`.
 - `usuarioDaSessao(resposta)` devolve quem fez a requisição, nos controllers.
 - Sem sessão, a resposta é 401; sem o papel, é 403.
 
@@ -62,6 +69,7 @@ Toda entrada (body, query, params) passa por zod. Campos não declarados são **
 | Rota | Limite por IP |
 | --- | --- |
 | `POST /auth/login` | 5 a cada 15 min |
+| `POST /auth/senha` | 5 a cada 15 min |
 | `POST /clientes` | 5 por minuto |
 | `GET /cep/:cep`, `GET /formas-pagamento`, `POST /simulacoes` | 30 por minuto, cada uma |
 | `GET /health` | Sem limite, porque o monitoramento consulta o tempo todo |
@@ -103,11 +111,18 @@ Quem passa do limite recebe `429 MUITAS_REQUISICOES`. A contagem fica em memóri
 - Contas de luz usadas em testes ficam no repositório sem nome, CPF, endereço ou número da instalação ([testes.md](testes.md#validação-com-contas-reais)).
 - O site precisa citar na política de privacidade os dados listados acima.
 
+### Pedidos do titular
+
+Atendidos pela gestão (admin e gestor), conforme o art. 18 da LGPD:
+
+- **Acesso e portabilidade:** `GET /api/admin/clientes/:id/dados` entrega um arquivo JSON com o cadastro, as simulações com as respostas e todos os orçamentos, em todas as versões, com o que foi oferecido: itens com quantidade e unidade, condições de pagamento, valor, validade, observações e a cópia do cadastro feita no orçamento. A composição interna do preço (custo de cada item e margem) fica de fora, como segredo comercial (LGPD, art. 19, II).
+- **Eliminação:** `DELETE /api/admin/clientes/:id` exclui, numa transação, o cadastro, as simulações e os orçamentos do cliente, com ajustes, condições e histórico. Dado que não vai mais ser usado não fica guardado.
+
+- **Simulações sem pedido de proposta:** não têm dono e não vão mais ser usadas. A gestão escolhe o prazo, de 30 a 3.650 dias, confere na prévia quantas sairiam (`GET /api/admin/simulacoes/limpeza`) e exclui as criadas antes dele (`POST /api/admin/simulacoes/limpeza`). As com pedido ficam: saem só com o cliente.
+
+A exclusão do cliente não se desfaz e também apaga orçamentos aceitos. Exporte antes, se o titular quiser uma cópia ou se a empresa precisar guardar o registro de uma venda fora do sistema.
+
 ## Limites conhecidos
 
-- Trocar a senha de um usuário não derruba as sessões já abertas: o token vale até expirar. Excluir ou mudar o papel tem efeito na hora.
-- Não há rota para cada usuário trocar a própria senha informando a atual. O operador depende de um gestor ou do admin. O gestor consegue pela rota geral de usuários, sem informar a senha atual. A senha do `admin` não muda pela API.
-- Não há rota para excluir ou exportar os dados de um cliente: hoje, atender um pedido do titular exige acesso ao banco.
-- Não há política de retenção: simulações sem pedido de proposta ficam guardadas indefinidamente.
 - As rotas restritas não têm limite de requisições, além da exigência de sessão.
 - Não há registro de auditoria para login nem para mudanças em usuários. Orçamentos e configuração comercial têm histórico.

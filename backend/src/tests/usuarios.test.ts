@@ -3,12 +3,12 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { criarApp } from '../app.ts';
 import {
-  atualizarSenha, atualizarUsuario, buscarUsuarioPorId, desativarUsuario, existeUsuarioComEmail, inserirUsuario, listarUsuariosAtivos, type UsuarioPublico,
+  atualizarSenha, atualizarUsuario, buscarUsuarioDaSessao, buscarUsuarioPorId, desativarUsuario, existeUsuarioComEmail, inserirUsuario, listarUsuariosAtivos, type UsuarioPublico,
 } from '../repositories/usuariosRepository.ts';
 import { gerarToken } from '../services/authService.ts';
 
 vi.mock('../repositories/usuariosRepository.ts', () => ({
-  buscarUsuarioPorId: vi.fn(), existeUsuarioComEmail: vi.fn(), inserirUsuario: vi.fn(), listarUsuariosAtivos: vi.fn(), atualizarUsuario: vi.fn(),
+  buscarUsuarioPorId: vi.fn(), buscarUsuarioDaSessao: vi.fn(), existeUsuarioComEmail: vi.fn(), inserirUsuario: vi.fn(), listarUsuariosAtivos: vi.fn(), atualizarUsuario: vi.fn(),
   atualizarSenha: vi.fn(), desativarUsuario: vi.fn(),
 }));
 
@@ -26,6 +26,10 @@ const ROTA = '/api/admin/usuarios';
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(buscarUsuarioPorId).mockImplementation(async (id) => [TI, OLIVIA, GIL, BRUNO].find((usuario) => usuario.id === id));
+  vi.mocked(buscarUsuarioDaSessao).mockImplementation(async (id) => {
+    const usuario = [TI, OLIVIA, GIL, BRUNO].find((item) => item.id === id);
+    return usuario && { ...usuario, sessoes_validas_desde: null };
+  });
   vi.mocked(existeUsuarioComEmail).mockResolvedValue(false);
   vi.mocked(inserirUsuario).mockImplementation(async ({ nome, email, papel }) => ({ id: 9, nome, email, papel }));
   vi.mocked(atualizarUsuario).mockImplementation(async (id, mudanca) => ({ ...[OLIVIA, GIL, BRUNO].find((usuario) => usuario.id === id)!, ...mudanca }));
@@ -128,6 +132,15 @@ describe('PATCH /api/admin/usuarios/:id', () => {
     expect(atualizarUsuario).not.toHaveBeenCalled();
   });
 
+  it('ninguém muda o próprio papel → 409; o nome, sim', async () => {
+    const resposta = await request(criarApp()).patch(`${ROTA}/3`).set('Cookie', GESTOR).send({ papel: 'operador' });
+
+    expect(resposta.status).toBe(409);
+    expect(resposta.body.error.code).toBe('ALTERACAO_DO_PROPRIO_PAPEL');
+    expect(atualizarUsuario).not.toHaveBeenCalled();
+    expect((await request(criarApp()).patch(`${ROTA}/3`).set('Cookie', GESTOR).send({ nome: 'Gil Souza', papel: 'gestor' })).status).toBe(200);
+  });
+
   it('gestor não promove a gestor → 403; o admin promove', async () => {
     expect((await request(criarApp()).patch(`${ROTA}/4`).set('Cookie', GESTOR).send({ papel: 'gestor' })).status).toBe(403);
     expect((await request(criarApp()).patch(`${ROTA}/4`).set('Cookie', ADMIN).send({ papel: 'gestor' })).status).toBe(200);
@@ -156,6 +169,22 @@ describe('POST /api/admin/usuarios/:id/senha', () => {
   it('senha do admin não muda por aqui → 403; senha curta → 400', async () => {
     expect((await request(criarApp()).post(`${ROTA}/1/senha`).set('Cookie', GESTOR).send({ senha: SENHA })).status).toBe(403);
     expect((await request(criarApp()).post(`${ROTA}/4/senha`).set('Cookie', GESTOR).send({ senha: 'curta' })).status).toBe(400);
+    expect(atualizarSenha).not.toHaveBeenCalled();
+  });
+
+  it('redefinir encerra as sessões abertas do usuário', async () => {
+    const antes = Date.now();
+    await request(criarApp()).post(`${ROTA}/4/senha`).set('Cookie', GESTOR).send({ senha: SENHA });
+
+    const validasDesde = vi.mocked(atualizarSenha).mock.calls[0][2];
+    expect(validasDesde.getTime()).toBeGreaterThanOrEqual(antes);
+  });
+
+  it('a própria senha não se redefine por aqui → 409', async () => {
+    const resposta = await request(criarApp()).post(`${ROTA}/3/senha`).set('Cookie', GESTOR).send({ senha: SENHA });
+
+    expect(resposta.status).toBe(409);
+    expect(resposta.body.error.code).toBe('REDEFINICAO_DA_PROPRIA_SENHA');
     expect(atualizarSenha).not.toHaveBeenCalled();
   });
 });

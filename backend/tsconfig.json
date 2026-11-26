@@ -14,5 +14,5 @@
     "rewriteRelativeImportExtensions": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "scripts", "migrations", "knexfile.ts", "vitest.config.ts"]
+  "include": ["src", "scripts", "migrations", "knexfile.ts", "vitest.config.ts", "vitest.integracao.config.ts"]
 }

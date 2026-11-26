@@ -33,15 +33,16 @@ frontend/
    ├─ services/api.ts       # todas as chamadas ao backend e os tipos da API
    ├─ contexts/             # AuthContext: quem está logado
    ├─ hooks/                # useCarregar, useAcao, useTituloDaPagina
-   ├─ utils/                # formatar (exibição), numeros (leitura de campos), papeis (acesso)
-   ├─ dados/                # textos e dados fixos: empresa, soluções, fotos, opções do simulador
+   ├─ utils/                # formatar (exibição), numeros (leitura de campos), meses (ordem da conta), papeis (acesso), mercadologico (categorias)
+   ├─ dados/                # textos e dados fixos: empresa, soluções, fotos, opções do simulador, rótulos do cadastro
    ├─ components/
+   │  ├─ LinkParaSecao.tsx  # links internos para âncoras de página
    │  ├─ RotaProtegida.tsx  # guarda das rotas restritas
    │  ├─ EmConstrucao.tsx   # tela provisória de módulos
    │  ├─ formulario/        # campos usados em todos os formulários
    │  ├─ publico/           # cabeçalho, rodapé, menu móvel, galeria e peças do site
    │  ├─ simulador/         # formulário, resultado, gráficos e pedido de proposta
-   │  └─ admin/             # peças da área restrita e editor do orçamento (orcamento/)
+   │  └─ admin/             # peças da área restrita, editor do orçamento (orcamento/) e campos do produto (cadastro/)
    ├─ pages/
    │  ├─ publico/           # páginas do site e do simulador
    │  └─ admin/             # telas da área restrita
@@ -83,14 +84,19 @@ O nível indica quem acessa: **equipe** (admin, gestor e operador), **gestão** 
 | `/admin` | Painel | Equipe |
 | `/admin/clientes` e `/admin/clientes/:id` | Clientes e detalhe | Equipe |
 | `/admin/simulacoes` | Simulações | Equipe |
+| `/admin/simulacoes/:codigo` | Detalhe da simulação: o cálculo completo (sob demanda) | Equipe |
 | `/admin/propostas` e `/admin/propostas/:id` | Orçamentos e editor (sob demanda) | Equipe |
-| `/admin/equipamentos` | Catálogo com preço | Gestão |
+| `/admin/produtos` | Produtos e serviços com preço de custo | Gestão |
+| `/admin/kits` e `/admin/kits/:id` | Kits e itens; o padrão estima o investimento no simulador | Gestão |
+| `/admin/mercadologico` | Árvore de departamentos, categorias e subcategorias | Gestão |
 | `/admin/configuracoes` | Configuração comercial e formas de pagamento | Gestão |
 | `/admin/usuarios` | Usuários | Gestão |
+| `/admin/minha-conta` | Minha conta: dados e troca da própria senha | Equipe |
 | `/admin/importacoes` | Importações de dados | Admin |
 | `/admin/usinas`, `/admin/catalogo`, `/admin/desempenho`, `/admin/tarifas`, `/admin/mensagens` | Telas provisórias de módulos | Equipe |
+| `/admin/*` | Página não encontrada da área restrita | Equipe |
 
-A tela chama “orçamento” o que a API e as rotas chamam de `proposta`.
+A tela chama “orçamento” o que a API e as rotas chamam de `proposta`, e “produto” o que a API chama de `equipamento`.
 
 ### Guardas de rota
 
@@ -103,7 +109,11 @@ Essas guardas só organizam a navegação. A proteção real é a API, que respo
 
 ## Carregamento sob demanda
 
-As telas com gráfico carregam o Recharts, a maior dependência. Por isso o resultado da simulação e o editor do orçamento usam `lazy` nas rotas e chegam só quando abertas. Enquanto o código não chega na primeira abertura, a rota raiz mostra o `HydrateFallback` (“Carregando…”).
+As telas com gráfico carregam o Recharts, a maior dependência. Por isso o resultado da simulação usa `lazy` na rota e chega só quando aberto. A área restrita inteira também é `lazy`, tela por tela, do login ao layout: o código dela não entra no carregamento do site público. Enquanto o código não chega na primeira abertura, a rota raiz mostra o `HydrateFallback` (“Carregando…”).
+
+## Erro inesperado
+
+A rota raiz tem `errorElement` (`ErroDaPagina`): uma falha ao montar uma tela, ou ao baixar o código dela depois de uma atualização do site, mostra uma página em português com “Recarregar” e “Voltar ao início”, no lugar da tela técnica do roteador.
 
 ## Estado
 

@@ -1,11 +1,11 @@
 // Usuários da área restrita: o admin é a TI; o gestor administra a operação; o operador orça.
 import { ErroHttp } from '../middlewares/erros.ts';
 import {
-  atualizarSenha, atualizarUsuario, buscarUsuarioPorId, desativarUsuario, existeUsuarioComEmail, inserirUsuario, listarUsuariosAtivos,
+  atualizarUsuario, buscarUsuarioPorId, desativarUsuario, existeUsuarioComEmail, inserirUsuario, listarUsuariosAtivos,
   type UsuarioPublico,
 } from '../repositories/usuariosRepository.ts';
 import type { Papel } from '../tipos/tabelas.ts';
-import { gerarHashDaSenha, type UsuarioDaSessao } from './authService.ts';
+import { gerarHashDaSenha, gravarSenhaEEncerrarSessoes, type UsuarioDaSessao } from './authService.ts';
 
 // A conta da TI só é criada por linha de comando. Gestor é criado pelo admin; operador, pelo admin ou por um gestor.
 function papeisQuePodeAtribuir(ator: UsuarioDaSessao): Papel[] {
@@ -42,16 +42,22 @@ export async function cadastrarUsuario(ator: UsuarioDaSessao, dados: { nome: str
   return inserirUsuario({ nome: dados.nome, email: dados.email, papel: dados.papel, senha_hash: await gerarHashDaSenha(dados.senha) });
 }
 
+// Ninguém muda o próprio papel: um gestor que se rebaixasse perderia a gestão sem volta.
 export async function alterarUsuario(ator: UsuarioDaSessao, id: number, mudanca: { nome?: string; email?: string; papel?: Papel }) {
   const alvo = await buscarAlvoDaGestao(id);
-  if (mudanca.papel && mudanca.papel !== alvo.papel) conferirPapelAtribuido(ator, mudanca.papel);
+  if (mudanca.papel && mudanca.papel !== alvo.papel) {
+    if (ator.id === id) throw new ErroHttp(409, 'ALTERACAO_DO_PROPRIO_PAPEL', 'Você não pode mudar o seu próprio papel.');
+    conferirPapelAtribuido(ator, mudanca.papel);
+  }
   if (mudanca.email && mudanca.email !== alvo.email) await conferirEmailLivre(mudanca.email);
   return atualizarUsuario(id, mudanca);
 }
 
-export async function redefinirSenha(id: number, senha: string): Promise<void> {
+// Redefinir encerra as sessões abertas do usuário. A própria senha se troca pela conta, informando a atual.
+export async function redefinirSenha(ator: UsuarioDaSessao, id: number, senha: string): Promise<void> {
+  if (ator.id === id) throw new ErroHttp(409, 'REDEFINICAO_DA_PROPRIA_SENHA', 'Para trocar a sua senha, use a troca de senha da sua conta.');
   await buscarAlvoDaGestao(id);
-  await atualizarSenha(id, await gerarHashDaSenha(senha));
+  await gravarSenhaEEncerrarSessoes(id, senha);
 }
 
 // Não apaga a linha: a conta segue ligada ao histórico dos orçamentos. Ninguém exclui a si mesmo, para não ficar sem acesso.

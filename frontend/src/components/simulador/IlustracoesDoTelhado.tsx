@@ -94,8 +94,7 @@ export function IlustracaoOrientacao({ opcao }: { opcao: Orientacao | '' }) {
           </g>
         );
       })}
-      <circle cx={CENTRO_DA_BUSSOLA} cy={CENTRO_DA_BUSSOLA} r="30" fill={opcao === 'plano' ? '#D88739' : '#FFFFFF'} stroke="#9AA3B5" strokeWidth="1.5" />
-      <text x={CENTRO_DA_BUSSOLA} y={CENTRO_DA_BUSSOLA} dy="0.35em" textAnchor="middle" fontSize="12" fontWeight="600" fill="#171F32">Laje</text>
+      <circle cx={CENTRO_DA_BUSSOLA} cy={CENTRO_DA_BUSSOLA} r="30" fill="#FFFFFF" stroke="#9AA3B5" strokeWidth="1.5" />
       {/* Sol ao norte: no hemisfério sul, é por esse lado que ele passa a maior parte do ano. */}
       <circle cx={CENTRO_DA_BUSSOLA} cy="9" r="7" fill="#D88739" />
     </svg>

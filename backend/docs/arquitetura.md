@@ -45,7 +45,7 @@ No Express 5, erros em funções assíncronas chegam sozinhos ao tratador.
 backend/
 ├─ knexfile.ts            # conexão e pastas de migrations
 ├─ migrations/            # migrations do núcleo
-├─ scripts/               # migrations, criar-admin, cargas, importar, dados-demo
+├─ scripts/               # migrations, criar-admin, cargas, importar, dados-demo, resetar-dados
 ├─ docs/                  # esta documentação
 └─ src/
    ├─ app.ts              # criarApp(): segurança, rotas, erros, sem abrir porta
@@ -56,7 +56,7 @@ backend/
    ├─ parametros/         # parametros.json, tributos-por-uf.json, correcoes-atlas.json e suas validações
    ├─ routes/ controllers/ services/ repositories/
    ├─ middlewares/        # autenticar, validar, limites, erros, frontend
-   ├─ integracoes/        # http, viaCep, ibge, ckan, aneel, qualidadeAneel, bancoCentral
+   ├─ integracoes/        # http, viaCep, ibge, ckan, aneel, qualidadeAneel, bandeirasAneel, bancoCentral
    ├─ jobs/               # tipos, lista de jobs, agendador
    ├─ motor/              # cálculo puro
    ├─ utils/              # datas, busca
@@ -72,12 +72,15 @@ backend/
 | `refinamento` | Transforma as respostas do cliente em premissas; é cálculo puro |
 | `simulacaoFormato` | Arredonda e formata o resultado para a saída |
 | `cepService` | CEP → município → distribuidoras possíveis |
+| `clientesService` | Criação de cliente no pedido de proposta |
 | `propostasService` | Regras do ciclo do orçamento |
 | `orcamentoCalculo` | Preço, ajustes, condições e snapshot |
+| `equipamentosService`, `kitsService`, `mercadologicoService` | Cadastro de produtos, kits e árvore mercadológica |
 | `configuracoesService` | Configuração comercial e formas de pagamento |
 | `usuariosService` / `authService` | Regras de usuários; login, token e hash de senha |
 | `adminService` | Painel, listas e detalhe do cliente |
-| `tarifasAneelService`, `distribuidorasService`, `indicadoresService` | Importações agendadas |
+| `titularService`, `retencaoService` | Exportação/exclusão LGPD do titular e limpeza de simulações sem pedido |
+| `tarifasAneelService`, `distribuidorasService`, `bandeirasService`, `indicadoresService` | Importações agendadas |
 | `municipiosService`, `atlasService` | Cargas por script |
 | `importacoesService` | Registra e executa qualquer importação |
 | `demonstracaoService` | Dados fictícios de demonstração |
@@ -107,7 +110,7 @@ backend/
 | Excluir usuário desativa a conta | A conta segue ligada ao histórico dos orçamentos |
 | Distribuidora identificada pelo CNPJ | A sigla muda depois de incorporações |
 | Vencida derivada da data, em vez de status | Dispensa um job e não há como ficar dessincronizado |
-| Agendador dentro do processo da API | Só uma peça para rodar. Em hospedagem que adormece o serviço, a agenda não dispara ([implantacao.md](implantacao.md#limites)) |
+| Agendador dentro do processo da API | Só uma peça para rodar. Em hospedagem que adormece o serviço, a agenda não dispara; ao acordar, o servidor roda as importações atrasadas ([implantacao.md](implantacao.md#limites)) |
 | Site e API na mesma origem em produção | Cookie de sessão e CORS funcionam sem configuração extra |
 | Campos desconhecidos sempre recusados | O site não consegue enviar preço ou premissa |
 | Simulações guardam o código público (UUID) | O id sequencial não revela quantas existem nem permite percorrê-las |

@@ -1,4 +1,4 @@
-// Cria dados fictícios de demonstração (catálogo, clientes, simulações e propostas).
+// Cria dados fictícios de demonstração (clientes, simulações e propostas orçadas pelo kit padrão).
 // Pode rodar de novo: apaga só os dados de demonstração anteriores. Uso: npm run dados-demo [-- --confirmar]
 import { ErroDeConfiguracao, obterEnv } from '../src/config/env.ts';
 import { conferirAmbiente } from '../src/services/demonstracaoAmbiente.ts';
@@ -22,7 +22,7 @@ const { criarDadosDeDemonstracao } = await import('../src/services/demonstracaoS
 
 try {
   const { clientes, propostas } = await criarDadosDeDemonstracao();
-  console.log(`Demonstração pronta: 5 equipamentos, ${clientes} clientes com simulação e ${propostas} propostas.`);
+  console.log(`Demonstração pronta: ${clientes} clientes com simulação e ${propostas} propostas.`);
 } catch (erro) {
   console.error(erro instanceof Error ? erro.message : erro);
   process.exitCode = 1;

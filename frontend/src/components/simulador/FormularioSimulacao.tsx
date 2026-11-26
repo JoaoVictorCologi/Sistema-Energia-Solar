@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { consultarCep, ErroDaApi, simular, type LocalDoCep } from '../../services/api.ts';
-import { conferirDados, DADOS_VAZIOS, montarPedido, somenteNumeros, type DadosDaSimulacao, type ErrosDaSimulacao, type EstadoDoResultado } from './dadosDaSimulacao.ts';
+import { conferirDados, DADOS_VAZIOS, descartarHistoricoForaDoPrazo, montarPedido, somenteNumeros, type DadosDaSimulacao, type ErrosDaSimulacao, type EstadoDoResultado } from './dadosDaSimulacao.ts';
 import { SecaoDaConta, SecaoDoImovel, SecaoDoTelhado, SecaoDoUso, SecaoFinal } from './SecoesDoFormulario.tsx';
 
 // Consulta o CEP ao completar 8 números, para mostrar a cidade e avisar cedo se a região não é atendida.
@@ -42,9 +42,10 @@ function levarAoPrimeiroErro(formulario: HTMLFormElement | null) {
   (campo.matches('fieldset') ? campo.querySelector<HTMLElement>('input') : campo)?.focus({ preventScroll: true });
 }
 
-// Erros dos 12 meses chegam por mês ("consumoMensalKwh.3"); a tela mostra um único aviso, abaixo da grade.
+// Erros dos 12 meses podem chegar por mês ("historicoDeConsumo.kwh.3"); a tela mostra um único aviso, abaixo da grade.
 function errosDaApi(campos: Record<string, string>): ErrosDaSimulacao {
-  return Object.fromEntries(Object.entries(campos).map(([campo, mensagem]) => [campo.startsWith('consumoMensalKwh') ? 'consumoMensalKwh' : campo, mensagem]));
+  const chave = (campo: string) => (campo.startsWith('historicoDeConsumo.kwh') ? 'historicoDeConsumo.kwh' : campo);
+  return Object.fromEntries(Object.entries(campos).map(([campo, mensagem]) => [chave(campo), mensagem]));
 }
 
 // Formulário único, antes do primeiro resultado: quem mora na casa fornece, a baixo custo, os dados que faltam ao cálculo.
@@ -52,7 +53,8 @@ export function FormularioSimulacao() {
   const navegar = useNavigate();
   const local = useLocation();
   const estado = local.state as EstadoDoResultado | null;
-  const [dados, setDados] = useState<DadosDaSimulacao>(estado?.dados ?? DADOS_VAZIOS);
+  // Respostas guardadas por uma versão anterior do formulário recebem vazios os campos que ela não tinha.
+  const [dados, setDados] = useState<DadosDaSimulacao>(() => descartarHistoricoForaDoPrazo({ ...DADOS_VAZIOS, ...estado?.dados }));
   // Depois da primeira tentativa, a conferência acompanha a digitação, e cada aviso some quando a resposta é dada.
   const [tentouEnviar, setTentouEnviar] = useState(false);
   const [errosDoServidor, setErrosDoServidor] = useState<ErrosDaSimulacao>({});

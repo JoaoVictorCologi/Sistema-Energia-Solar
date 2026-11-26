@@ -52,6 +52,8 @@ Os tokens geram as classes do Tailwind (`bg-brand-deep`, `text-brand-blue` e ass
 
 O botão flutuante do WhatsApp usa o verde oficial `#25D366` de propósito.
 
+As bandeiras tarifárias usam as cores que o cliente reconhece da conta de luz, fora dos tokens: verde `#3B9A4C`, amarela `#E9B824`, vermelha patamar 1 `#D9483B`, vermelha patamar 2 `#9E1F1F` e escassez hídrica `#4A1A1A` (em `ExplicacaoDaBandeira.tsx`). Aparecem só em barras e quadrados de legenda, nunca como cor de texto, sempre com o nome da bandeira em texto.
+
 ### Contraste
 
 O mínimo para texto normal é 4,5:1 (WCAG AA).

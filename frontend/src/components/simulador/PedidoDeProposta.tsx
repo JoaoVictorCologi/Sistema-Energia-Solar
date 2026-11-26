@@ -143,7 +143,8 @@ function CamposDoEndereco({ dados, mudar, erros, local }: PropriedadesDosCampos 
   return (
     <fieldset className="flex flex-col gap-4">
       <legend className="text-sm font-semibold text-brand-ink">Endereço da instalação (opcional)</legend>
-      <p className="-mt-2 text-sm text-muted-foreground">Em {local.cidade} / {local.uf}, pelo CEP informado. Ajuda a preparar o orçamento e a visita.</p>
+      {/* A legenda fica fora do fluxo flex do fieldset: margem negativa aqui faria o texto subir sobre ela. */}
+      <p className="mt-1 text-sm text-muted-foreground">Em {local.cidade} / {local.uf}, pelo CEP informado. Ajuda a preparar o orçamento e a visita.</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[2fr_1fr]">
         <CampoDeTexto id="proposta-logradouro" rotulo="Rua" autoComplete="address-line1" value={dados.logradouro} erro={erros['endereco.logradouro']}
           onChange={(evento) => mudar({ logradouro: evento.target.value })} />

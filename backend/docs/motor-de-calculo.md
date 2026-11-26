@@ -50,7 +50,7 @@ Peças avulsas exportadas: `dimensionar`, `geracaoMensal`, `faturarMes` (a parti
 
 | Bloco | Conteúdo |
 | --- | --- |
-| `dimensionamento` | `kwpAlvo`, `numeroModulos`, `kwpInstalado`, `inversorKw`, `razaoCcCa`, `alertas` |
+| `dimensionamento` | `consumoCompensavelAnual`, `kwpAlvo`, `numeroModulos`, `kwpInstalado`, `inversorKw`, `razaoCcCa`, `alertas` |
 | `serieMensal` (300 linhas) | `ano`, `anoCivil`, `mes`, `consumo`, `geracao`, `autoconsumo`, `injecao`, `consumoDaRede`, `energiaCompensada`, `creditosNoFimDoMes`, `creditosVencidos`, `faturaSemSolar`, `faturaComSolar`, `parcelaFioB`, `economia` |
 | `resumoAnual` (25 linhas) | `ano`, `geracao`, `economia`, `operacaoManutencao`, `trocaDoInversor`, `fluxoDeCaixa`, `fluxoAcumulado` |
 | `indicadores` | `vpl`, `tir`, `paybackSimplesAnos`, `paybackDescontadoAnos` (`null` quando não calculáveis), `economiaPrimeiroAno`, `economiaTotal` |
@@ -83,22 +83,40 @@ tarifa cheia(a) = (TE + TUSD + B) × (1 + r)^(a−1) ÷ (1 − (ICMS + PIS + COF
 cobrança de Fio B(a) = p(ano civil) × Fio B × (1 + r)^(a−1) ÷ (1 − (ICMS* + PIS + COFINS))
 ```
 
-- *B*: adicional da bandeira (a simulação usa zero, bandeira verde).
+- *B*: adicional da bandeira. A simulação usa a média dos últimos 12 meses ([detalhes](simulacao.md#bandeira-tarifária)).
 - *r*: reajuste tarifário anual.
 - *p*: percentual do Fio B do ano civil. Depois do último ano da tabela vale o último; antes do primeiro, zero.
 - *ICMS\**: o ICMS, ou zero quando `icmsSobreFioB` é falso.
 
 ### 2. Dimensionamento
 
-Potência que gera, em um ano, a fração alvo do consumo anual. Usa um ano de 365 dias:
+Potência que gera, em um ano, a fração alvo da energia que a conta consegue compensar. Usa um ano de 365 dias:
 
 ```
-kWp alvo = cobertura × Σ consumo do mês ÷ (PR × Σ (HSP do mês × dias do mês))
-módulos  = arredonda para cima (1000 × kWp alvo ÷ potência do módulo em W)
-kWp      = módulos × potência do módulo em W ÷ 1000
+compensável do mês = mín(C, máx(0, C − Cmín) ÷ (1 − f × (1 − s)))
+kWp alvo           = cobertura × Σ compensável do mês ÷ (PR × Σ (HSP do mês × dias do mês))
+módulos            = arredonda para cima (1000 × kWp alvo ÷ potência do módulo em W), ao menos 1
+kWp                = módulos × potência do módulo em W ÷ 1000
 ```
 
-**Inversor:** o de menor potência CA cuja razão kWp ÷ potência CA fique entre 1,15 e 1,35. Sem opção na faixa, escolhe-se a mais próxima, com o alerta `RAZAO_CC_CA_FORA_DA_FAIXA`; acima de 1,40, soma-se o alerta `CEIFAMENTO`. Sem nenhum inversor na lista, o alerta é `SEM_INVERSOR_COMPATIVEL`.
+*C* é o consumo do mês, *Cmín* o mínimo da ligação, *s* a simultaneidade e *f* o Fio B cobrado ÷ tarifa cheia, na média dos 12 primeiros meses, que podem cruzar dois anos civis.
+
+**Por que não o consumo inteiro:** com o custo de disponibilidade como piso da fatura ([compensação](#5-compensação-e-fatura-com-solar)), a compensação para quando a fatura chega ao mínimo. Gerar além disso só cria crédito que vence. Cada kWh compensado tira *T* − *F* da fatura, e cada kWh consumido na hora tira *T*. Por isso, quanto maior a simultaneidade, menos geração basta.
+
+- **Onde muda:** só quando o consumo é baixo perto do mínimo, como no trifásico (100 kWh) até cerca de 700 kWh. Nos demais casos, o compensável é o próprio consumo.
+- **GD I** (*f* = 0): o compensável é *C* − *Cmín*, como na regra antiga.
+- **Consumo abaixo do mínimo:** o compensável é zero, mas o sistema fica com 1 módulo, e o alerta `CONSUMO_ABAIXO_DO_MINIMO` explica.
+- **Uma função só:** o simulador, o kit e o orçamento dimensionam por `dimensionarSimulacao`, com a mesma entrada da simulação, para o número de módulos nunca divergir.
+
+**Inversor:** o de menor potência CA cuja razão kWp ÷ potência CA fique entre 1,15 e 1,35, a faixa de boa prática. Sem opção na faixa, escolhe-se a mais próxima. O aviso só sai do que é aceitável:
+
+| Razão | Situação | Alerta |
+| --- | --- | --- |
+| Abaixo de 1,00 | Inversor maior que o necessário: funciona, mas custa mais | `RAZAO_CC_CA_FORA_DA_FAIXA` |
+| 1,00 a 1,40 | Aceitável. O módulo quase nunca entrega a potência nominal, então um inversor um pouco menor trabalha mais tempo perto do máximo | Nenhum |
+| Acima de 1,40 | Parte da geração do meio-dia se perde no inversor | `RAZAO_CC_CA_FORA_DA_FAIXA` e `CEIFAMENTO` |
+
+Sem nenhum inversor na lista, o alerta é `SEM_INVERSOR_COMPATIVEL`. Acima de 75 kW de inversor ou de 105 kWp de módulos, `ACIMA_DA_MICROGERACAO`. O limite de cada modelo está na folha de dados do fabricante, conferida pelo projetista.
 
 **Limites de módulos:**
 
@@ -129,14 +147,19 @@ R = C − A              consumo medido da rede
 
 Energia disponível para compensar: *D* = *I* + créditos anteriores ainda válidos. A injeção do próprio mês compensa primeiro; a sobra vira um lote novo de crédito. Depois os lotes são usados do mais antigo para o mais novo e vencem após 60 meses.
 
-**GD II** (Lei 14.300, arts. 16 e 27), com consumo mínimo *Cmín* da ligação:
+**GD II** (Lei 14.300, arts. 16 e 27; REN ANEEL 1.000/2021, art. 655-I), com consumo mínimo *Cmín* da ligação, tarifa cheia *T* e cobrança de Fio B *F*:
 
 ```
-se R ≥ Cmín:  K = mín(D, R)    fatura = (R − K) × tarifa cheia + K × cobrança de Fio B
-se R < Cmín:  K = 0            fatura = Cmín × tarifa cheia        (toda a injeção vira crédito)
+K máx  = máx(0, (R − Cmín) × T ÷ (T − F))
+K      = mín(D, R, K máx)
+fatura = máx(Cmín × T, (R − K) × T + K × F)
 ```
 
-**GD I** (regra anterior, sem Fio B até 2045). A compensação para no consumo mínimo:
+A fatura é o maior valor entre o custo de disponibilidade e o consumo líquido mais o Fio B da energia compensada. Cada kWh compensado tira *T* − *F* da fatura, então a compensação para quando ela chega ao mínimo, e o resto fica como crédito. Com *R* até *Cmín*, nada é compensado e toda a injeção vira crédito.
+
+O piso pesa quando o consumo da rede é pequeno perto do mínimo, como num trifásico (100 kWh) que consome pouco da rede. No monofásico (30 kWh), quase nunca.
+
+**GD I** (regra anterior, Lei 14.300, art. 26). Vale até 31/12/2045; de 2046 em diante, o motor fatura o mês como GD II. A compensação para no consumo mínimo:
 
 ```
 K = mín(D, máx(0, R − Cmín))   fatura = máx(R − K, Cmín) × tarifa cheia
@@ -163,13 +186,13 @@ VPL   = Σ FC(a) ÷ (1 + i)^a
 
 *om* é a fração anual de operação e manutenção, *i* a taxa de desconto. A troca do inversor só entra no ano definido em `trocaDoInversor.ano`.
 
-- **TIR:** a taxa que zera o VPL, por bisseção entre −99% e 100% ao ano, com precisão de 1e-10. Sem troca de sinal nesse intervalo, é `null`.
+- **TIR:** a taxa que zera o VPL, por bisseção entre −99% e 1.000% ao ano, com precisão de 1e-10. O teto alto cobre retorno em menos de um ano. Sem troca de sinal nesse intervalo, é `null`.
 - **Payback simples:** primeiro ano em que o acumulado deixa de ser negativo, com interpolação linear: (*a* − 1) + (−acumulado até *a* − 1) ÷ *FC(a)*.
 - **Payback descontado:** a mesma conta com os fluxos divididos por (1 + *i*)^*a*.
 
 ### 8. Parcela pela tabela Price
 
-Usada no orçamento e na parcela estimada, fora de `simular`:
+Usada nas condições de pagamento do orçamento, fora de `simular`:
 
 ```
 parcela = P × i ÷ (1 − (1 + i)^−n)        com taxa zero: P ÷ n
@@ -182,13 +205,15 @@ Na carência não se paga nada e os juros se acumulam. Exemplo: R$ 10.000 a 1,5%
 
 | Código | Quando |
 | --- | --- |
-| `RAZAO_CC_CA_FORA_DA_FAIXA` | Nenhum inversor da lista deixa a razão entre 1,15 e 1,35 |
+| `RAZAO_CC_CA_FORA_DA_FAIXA` | Razão do inversor escolhido abaixo de 1,00 ou acima de 1,40 |
 | `CEIFAMENTO` | Razão acima de 1,40: parte da geração nos horários de pico se perde no inversor |
+| `ACIMA_DA_MICROGERACAO` | Inversores acima de 75 kW, ou módulos acima de 105 kWp, que nem 75 kW de inversor atenderiam sem ceifamento (75 × 1,40). O limite da microgeração (Lei 14.300, art. 1º) é a potência em corrente alternada. Acima disso é minigeração, fora do escopo |
 | `SEM_INVERSOR_COMPATIVEL` | Lista de inversores vazia |
 | `AREA_INSUFICIENTE` | A área comporta menos módulos que o necessário |
-| `CONSUMO_ABAIXO_DO_MINIMO` | Consumo médio abaixo do mínimo da ligação: a conta já é a mínima |
+| `LIMITADO_PELO_MINIMO` | O mínimo da ligação reduziu o sistema: a cobertura fica abaixo de 100% de propósito. Não sai com a quantidade fixada pela equipe, nem com o consumo médio no mínimo ou abaixo dele |
+| `CONSUMO_ABAIXO_DO_MINIMO` | Consumo médio no mínimo da ligação ou abaixo dele: a conta já é a mínima |
 | `CREDITOS_VENCIDOS` | Créditos vencidos somam mais de 1% da geração total: sistema superdimensionado |
-| `TIR_NAO_CALCULAVEL` | O investimento não se paga no horizonte simulado |
+| `TIR_NAO_CALCULAVEL` | O investimento não se paga no horizonte simulado: o fluxo acumulado nunca fica positivo, e o payback não existe |
 
 A simulação acrescenta outros alertas sobre os dados usados ([simulacao.md](simulacao.md#alertas)).
 
@@ -213,7 +238,7 @@ Cliente residencial monofásico com 400 kWh por mês. **Tarifas e impostos são 
 3. **Inversor:** 3,85 ÷ 3,0 = razão de 1,283, dentro da faixa.
 4. **Geração do mês:** 3,85 × 5,0 × 30 × 0,78 = **450,45 kWh**.
 5. **Autoconsumo:** 30% × 450,45 = 135,14 kWh. **Injeção:** 315,32 kWh. **Consumo da rede:** 264,87 kWh.
-6. **Compensação (GD II):** a rede (264,87) passa do mínimo (30), então compensa-se mín(315,32; 264,87) = **264,87 kWh**. Sobram **50,45 kWh** de crédito.
+6. **Compensação (GD II):** a rede (264,87) passa do mínimo (30). O piso permitiria compensar até (264,87 − 30) × 0,980392 ÷ 0,823529 = 279,61 kWh, então compensa-se mín(315,32; 264,87; 279,61) = **264,87 kWh**. Sobram **50,45 kWh** de crédito.
 7. **Tarifa cheia:** 0,75 ÷ (1 − 0,235) = 0,980392 R$/kWh.
 8. **Cobrança de Fio B:** 0,60 × 0,20 ÷ 0,765 = 0,156863 R$/kWh.
 9. **Fatura sem solar:** 400 × 0,980392 = **R$ 392,16**.
@@ -235,13 +260,14 @@ O modelo é mensal e usa médias históricas: acerta bem o ano e a economia acum
 | ICMS sobre o Fio B e a TUSD | Varia por UF e por interpretação da distribuidora | Comparar a linha de ICMS de uma conta real de cliente GD II |
 | Bandeira sobre a energia compensada | O adicional pode incidir só sobre a energia faturada líquida | Conferir numa conta de mês com bandeira amarela ou vermelha |
 | PIS e COFINS | A alíquota efetiva muda todo mês | Usar a média e conferir na conta |
-| Regras depois de 2029 | A valoração da ANEEL ainda não foi publicada | Cenário conservador de 100%, atualizar o parâmetro quando sair |
+| Regras depois de 2029 | A lei (art. 17) cobra as componentes da tarifa que não são energia, menos os benefícios da geração, e a ANEEL prevê definir esse cálculo em 2027 | Cenário de referência de 100% do Fio B, o mais usado no mercado. Não é um teto: a regra final pode cobrar mais ou menos. Atualizar o parâmetro quando sair |
 | Irradiação de um ano específico | O Atlas é média de longo prazo | Tratar o resultado como estimativa |
 | Dimensionamento de strings | Exige temperatura mínima local e dados elétricos do inversor | Fora do escopo: é avaliado pelo projetista |
 
 ## Referências
 
 - [Lei 14.300/2022, texto atualizado](https://www2.camara.leg.br/legin/fed/lei/2022/lei-14300-6-janeiro-2022-792217-normaatualizada-pl.pdf)
+- [REN ANEEL 1.000/2021, com o faturamento da GD no art. 655-I](https://www2.aneel.gov.br/cedoc/ren20211000.html)
 - [ANEEL, Componentes Tarifárias (TUSD Fio B)](https://dadosabertos.aneel.gov.br/dataset/componentes-tarifarias)
 - [LABREN/INPE, Atlas Brasileiro de Energia Solar, 2ª edição](https://labren.ccst.inpe.br/atlas_2017-en.html)
 - [Canal Solar, valoração de custos e benefícios da GD](https://canalsolar.com.br/calculo-custos-beneficios-gd/)

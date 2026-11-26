@@ -3,7 +3,7 @@ import { empresa } from '../../dados/empresa.ts';
 import { useTituloDaPagina } from '../../hooks/useTituloDaPagina.ts';
 
 // Alterar a data somente quando o texto mudar de fato.
-const ATUALIZADA_EM = '4 de novembro de 2026';
+const ATUALIZADA_EM = '22 de novembro de 2026';
 
 const classeDoLinkExterno = 'break-all underline underline-offset-4';
 
@@ -32,7 +32,7 @@ export function Privacidade() {
         <Secao titulo="2. Quais dados você informa">
           <p>
             <strong className="font-semibold text-brand-ink">No simulador:</strong> CEP, distribuidora de energia, tipo de imóvel, tipo de ligação e consumo médio mensal.
-            Se você responder às perguntas opcionais sobre a casa, também: valor e consumo da conta de luz, iluminação pública, consumo de 12 meses, horários de consumo,
+            Se você responder às perguntas opcionais sobre a casa, também: valor, consumo e mês da conta de luz, iluminação pública, consumo de 12 meses, horários de consumo,
             dados do telhado (sol direto, direção, inclinação, tipo e área), data do pedido de ligação de energia solar já existente, aumento previsto de consumo e forma de pagamento preferida.
             A simulação é gravada com esses dados e o resultado calculado, sem nome nem contato.
           </p>
@@ -62,7 +62,10 @@ export function Privacidade() {
         <Secao titulo="4. Onde seus dados ficam">
           <p>
             Simulações e pedidos de proposta ficam guardados no banco de dados do sistema e só aparecem na área restrita, acessada com login
-            pelo administrador. Para encontrar a cidade, o servidor consulta o CEP no serviço público ViaCEP; só o CEP é enviado.
+            pela equipe. Para encontrar a cidade, o servidor consulta o CEP no serviço público ViaCEP; só o CEP é enviado.
+          </p>
+          <p>
+            Simulações sem pedido de proposta não identificam ninguém e são excluídas periodicamente, num prazo definido pela empresa.
           </p>
           <p>
             O formulário de contato não grava seus dados: seu navegador monta uma mensagem e abre o WhatsApp, e o envio é decidido por você.
@@ -93,7 +96,8 @@ export function Privacidade() {
           <p>
             Conforme a Lei Geral de Proteção de Dados (Lei 13.709/2018), você tem direito a confirmar a existência de tratamento de dados, acessar seus dados,
             corrigir dados incompletos ou desatualizados, solicitar a exclusão de dados tratados com seu consentimento e revogar seu consentimento a qualquer momento.
-            Isso vale também para o seu pedido de proposta e a simulação ligada a ele.
+            Isso vale também para o seu pedido de proposta e a simulação ligada a ele. O pedido de exclusão apaga, de forma definitiva,
+            o seu cadastro, as suas simulações e os seus orçamentos.
           </p>
         </Secao>
 

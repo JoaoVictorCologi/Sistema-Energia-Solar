@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { criarApp } from '../app.ts';
 import { tratarErros } from '../middlewares/erros.ts';
-import { limitePublico } from '../middlewares/limites.ts';
+import { criarLimite } from '../middlewares/limites.ts';
 import { validar } from '../middlewares/validar.ts';
 
 vi.mock('../repositories/saudeRepository.ts', () => ({
@@ -123,7 +123,7 @@ describe('erros', () => {
 
 describe('limite de requisições', () => {
   it('a 31ª requisição pública no minuto recebe 429', async () => {
-    const appDeTeste = criarAppDeTeste(limitePublico);
+    const appDeTeste = criarAppDeTeste(criarLimite({ janelaMs: 60_000, maximo: 30 }));
 
     for (let numero = 1; numero <= 30; numero++) {
       const resposta = await request(appDeTeste).post('/teste').send({});

@@ -57,6 +57,18 @@ export async function listarSimulacoes(filtro: FiltroDeSimulacoes): Promise<{ si
   return { simulacoes: simulacoes as SimulacaoDaLista[], total: Number(contagem[0].total) };
 }
 
+export interface SimulacaoCompleta extends Pick<Simulacao, 'codigo' | 'criado_em' | 'entrada' | 'resultado' | 'cliente_id'> {
+  cliente_nome: string | null;
+}
+
+export async function buscarSimulacaoCompleta(codigo: string): Promise<SimulacaoCompleta | undefined> {
+  return db<Simulacao>('simulacao')
+    .leftJoin('cliente', 'cliente.id', 'simulacao.cliente_id')
+    .select('simulacao.codigo', 'simulacao.criado_em', 'simulacao.entrada', 'simulacao.resultado', 'simulacao.cliente_id', 'cliente.nome as cliente_nome')
+    .where('simulacao.codigo', codigo)
+    .first();
+}
+
 export type SimulacaoGravada = Pick<Simulacao, 'id' | 'cliente_id' | 'codigo_ibge' | 'entrada' | 'resultado'>;
 
 export async function buscarSimulacaoPorCodigo(codigo: string): Promise<SimulacaoGravada | undefined> {
@@ -65,4 +77,19 @@ export async function buscarSimulacaoPorCodigo(codigo: string): Promise<Simulaca
 
 export async function buscarSimulacaoPorId(id: number): Promise<SimulacaoGravada | undefined> {
   return db<Simulacao>('simulacao').select('id', 'cliente_id', 'codigo_ibge', 'entrada', 'resultado').where({ id }).first();
+}
+
+// Sem pedido de proposta, a simulação não tem dono nem orçamento ligado a ela.
+function semPedidoCriadasAntesDe(consulta: Knex.QueryBuilder, limite: Date): void {
+  consulta.whereNull('cliente_id').where('criado_em', '<', limite);
+}
+
+export async function contarSimulacoesSemPedido(criadasAntesDe: Date): Promise<number> {
+  const [{ total }] = await db<Simulacao>('simulacao').modify(semPedidoCriadasAntesDe, criadasAntesDe).count<{ total: string }[]>({ total: '*' });
+  return Number(total);
+}
+
+// Devolve quantas foram excluídas.
+export async function excluirSimulacoesSemPedido(criadasAntesDe: Date): Promise<number> {
+  return db<Simulacao>('simulacao').modify(semPedidoCriadasAntesDe, criadasAntesDe).del();
 }

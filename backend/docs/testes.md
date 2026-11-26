@@ -2,11 +2,12 @@
 
 ```
 cd backend
-npm test          # todos os testes, em cerca de 4 s; não precisa de banco nem de internet
-npm run build     # confere os tipos de tudo e compila
+npm test                  # testes de unidade, em cerca de 4 s; não precisa de banco nem de internet
+npm run test:integracao   # testes no banco real, num banco só para eles
+npm run build             # confere os tipos de tudo e compila
 ```
 
-Em 04/11/2026: 462 testes passando e 3 pendentes, que esperam contas de luz reais.
+Em 26/11/2026: 626 testes de unidade passando e 3 pendentes, que esperam contas de luz reais, e 29 testes no banco real.
 
 Antes de cada commit, `npm test` e `npm run build` precisam passar. Nunca apague, pule ou enfraqueça um teste para fazer passar: se o comportamento mudou de propósito, mude o teste junto e explique o motivo.
 
@@ -16,10 +17,12 @@ Antes de cada commit, `npm test` e `npm run build` precisam passar. Nunca apague
 | --- | --- |
 | Motor | `motor/` (um arquivo por etapa), `motor/regras.test.ts` (barra banco, rede e relógio no motor), `contas-reais.test.ts` |
 | Simulação | `simulacao`, `refinamento`, `clientes`, `parametros`, `tributos` |
-| Orçamentos | `propostas`, `configuracoes` |
+| Orçamentos | `propostas` (lista pelo kit, edição dos itens, avisos, mão de obra no documento, ajustes, condições, envio e versões), `configuracoes` |
+| Cadastro | `cadastro` (produtos, mercadológico, kits e composição do kit) |
 | Área restrita | `admin`, `usuarios`, `auth` |
-| Dados externos | `integracoes`, `ckan`, `tarifasAneel`, `distribuidoras`, `indicadores`, `atlas`, `importacoes` |
+| Dados externos | `integracoes`, `ckan`, `tarifasAneel`, `distribuidoras`, `indicadores`, `atlas`, `importacoes`, `agendador`, `bandeiras` |
 | Infraestrutura | `seguranca`, `producao`, `env`, `saude`, `busca`, `demonstracao` |
+| Banco real | `integracao/`, só com `npm run test:integracao` ([detalhes](#testes-no-banco-real)) |
 
 Testes de módulos ficam em `src/modulos/<modulo>/tests/`.
 
@@ -27,6 +30,8 @@ Testes de módulos ficam em `src/modulos/<modulo>/tests/`.
 
 - `apoio/usuariosDeTeste.ts`: usuários com ids fixos (1 admin, 2 operador, 3 gestor).
 - `apoio/comercialDeTeste.ts`: `CONFIGURACAO_INICIAL`, `AVISTA`, `CARTAO`, `FINANCIAMENTO`.
+- `apoio/kitDeTeste.ts`: o kit padrão dos testes, que no caso de referência (6 módulos e inversor de 3 kW) dá os mesmos R$ 13.200 do antigo custo por kWp, e `equipamentoDeTeste` para montar produtos.
+- `apoio/bandeirasDeTeste.ts`: `mesesVerdes`, o padrão dos testes que simulam, e `bandeirasAte`, para montar um histórico. O histórico termina no mês pedido, para o teste não envelhecer com o calendário.
 - `fixtures/`: CSV de exemplo do Atlas e respostas reais, reduzidas, da ANEEL.
 
 ## O motor é testado em três camadas
@@ -37,7 +42,7 @@ Testes de módulos ficam em `src/modulos/<modulo>/tests/`.
 
 ## Como escrever um teste
 
-O `vitest.config.ts` define um ambiente de teste (`NODE_ENV=test`, `DATABASE_URL` e `JWT_SECRET` fictícios). Nenhum teste abre conexão: os repositories são simulados, e o teste confere a rota e as regras.
+O `vitest.config.ts` define um ambiente de teste (`NODE_ENV=test`, `DATABASE_URL` e `JWT_SECRET` fictícios). Nenhum teste de unidade abre conexão: os repositories são simulados, e o teste confere a rota e as regras.
 
 **Rota com repository simulado:**
 
@@ -66,34 +71,56 @@ const OPERADOR = `sessao=${gerarToken({ id: 2, papel: 'operador' })}`;
 | Job de módulo | Troque `modulos/index.ts` por um mock com `jobsDosModulos` (`importacoes.test.ts`) |
 | Regras de orçamento | `propostas.test.ts` tem um banco em memória com as mesmas regras do repository |
 
-## O que precisa de banco real
+## Testes no banco real
 
-Como os testes simulam os repositories, `npm test` não exercita SQL nem migrations. Ao mudar repositories ou migrations, confira num banco descartável, nunca no banco de dados reais:
+`npm test` simula os repositories, então não exercita SQL, transações nem migrations. Os testes em `src/tests/integracao/` fazem isso num PostgreSQL de verdade, pela API:
 
-```
-createdb solar_gestao_teste
-DATABASE_URL=postgres://usuario:senha@localhost:5432/solar_gestao_teste npm run db:migrate
-DATABASE_URL=postgres://usuario:senha@localhost:5432/solar_gestao_teste npm run db:rollback
-DATABASE_URL=postgres://usuario:senha@localhost:5432/solar_gestao_teste npm run db:migrate
-```
+| Arquivo | O que confere |
+| --- | --- |
+| `fluxoDoCliente` | Simulação, pedido de proposta, simulação completa para a equipe, orçamento pelo kit padrão com módulo e inversor trocados na lista, aceite e uma segunda versão, exportação e exclusão dos dados do titular com as duas versões e os itens, sem tocar nos outros clientes |
+| `sessoes` | A troca da própria senha e a redefinição pela gestão encerram as sessões abertas, inclusive as do mesmo segundo, com o relógio controlado; o gestor não muda o próprio papel |
+| `limpezaDeSimulacoes` | Só saem as simulações sem pedido mais antigas que o prazo, e a prévia bate com o que sai |
+| `importacoes` | Registro, trava contra execução simultânea, situação da tela e importações atrasadas ao ligar |
+| `bandeiras` | A importação grava cada mês uma vez, a leitura traz os 12 meses mais recentes, e a simulação usa a média |
+| `cadastro` | O kit genérico da migration alimenta a simulação; especificações em JSONB, código único, categoria em uso e troca do kit padrão com o índice único |
+| `consumoMensalAntigo` | A migration que converte o consumo de janeiro a dezembro das simulações antigas não perde nenhum mês, e o `down` volta ao formato antigo |
+| `resetDosDados` | O reset dos dados de usuário deixa o banco igual ao de migrations recém-aplicadas e não toca nos dados de raiz |
 
-Variáveis definidas no comando têm prioridade sobre o `.env`.
+Antes de tudo, `prepararBanco.ts` apaga os dados da execução anterior, desfaz todas as migrations e aplica de novo. Assim, o `up` e o `down` de cada migration são conferidos a cada execução.
 
-Para uma migration que transforma dados, restaure uma cópia (`pg_dump` e `pg_restore`) e confira os dados depois do `up` e do `down`.
+**Como rodar:**
+
+1. Crie, uma vez, um banco só para os testes. O nome precisa terminar em `_teste`:
+
+   ```
+   sudo -u postgres createdb --owner=solar_app solar_gestao_teste
+   ```
+
+2. No `.env`, acrescente `DATABASE_URL_TESTE=postgres://usuario:senha@localhost:5432/solar_gestao_teste`.
+3. Rode `npm run test:integracao`.
+
+A configuração recusa um banco cujo nome não termine em `_teste`, porque os testes apagam e recriam tudo. Nada sai para a internet: o CEP do município de teste já está no cache, e as importações rodam com a execução trocada.
+
+**Como escrever um teste no banco real:** use as funções de `integracao/apoio.ts` (`prepararMunicipioDeTeste`, `criarUsuarioDeTeste`, `entrarComo`, `simularNoMunicipioDeTeste` e `pedirPropostaDaSimulacao`) e feche a conexão no fim, com `afterAll(() => db.destroy())`. Os arquivos rodam um de cada vez, no mesmo banco: use e-mails próprios em cada arquivo e não dependa dos dados de outro.
+
+Para uma migration que transforma dados, confira também numa cópia restaurada (`pg_dump` e `pg_restore`) os dados depois do `up` e do `down`.
 
 ## Testes da API com o Insomnia
 
-A coleção [`insomnia/solar-gestao.json`](insomnia/solar-gestao.json) percorre os fluxos completos do sistema com banco e servidor reais. Não testa cada erro de cada rota, que é o papel do `npm test`: são 33 requisições em 7 fluxos, em que cada passo usa o resultado do anterior.
+A coleção [`insomnia/solar-gestao.json`](insomnia/solar-gestao.json) percorre os fluxos completos do sistema com banco e servidor reais. Não testa cada erro de cada rota, que é o papel do `npm test`: são 45 requisições em 8 fluxos, em que cada passo usa o resultado do anterior.
 
 | Fluxo | O que acontece |
 | --- | --- |
 | 1. Cliente pede uma proposta | Consulta o CEP, simula e faz o pedido |
 | 2. Equipe entra no sistema | Admin cria o gestor, gestor cria o operador, e o operador não administra usuários |
-| 3. Gestão prepara a venda | Cadastra módulo e inversor e confere a forma de pagamento |
-| 4. Orçamento do pedido ao aceite | Painel, cliente, rascunho, desconto, pagamento, envio, bloqueio de edição e aceite |
-| 5. Nova versão do orçamento | Cria a versão 2, confere que o original não mudou e descarta o rascunho |
+| 3. Gestão prepara a venda | Consulta o mercadológico, cadastra módulo e inversor nas categorias dele, confere a forma de pagamento e o kit padrão do simulador |
+| 4. Orçamento do pedido ao aceite | Painel, cliente, rascunho pelo kit padrão, troca do módulo e do inversor na lista, desconto, pagamento, envio, bloqueio de edição e aceite |
+| 5. Nova versão do orçamento | Cria a versão 2 com a lista editada, confere que o original não mudou e descarta o rascunho |
 | 6. Atualização dos dados | Admin lista as importações e atualiza os indicadores do Banco Central |
-| 7. Limpeza | Desativa os equipamentos, exclui os usuários e confere que a sessão cai na hora |
+| 7. Conta e dados do titular | Equipe abre a simulação completa; gestão exporta os dados do titular e confere a prévia da limpeza; o gestor não muda o próprio papel e troca a própria senha |
+| 8. Limpeza | Exclui o cliente de teste, desativa os equipamentos, exclui os usuários e confere que a sessão cai na hora |
+
+A coleção não confere que a troca de senha derruba as outras sessões, porque isso exige duas sessões abertas do mesmo usuário em momentos conhecidos. Essa queda é conferida em `npm run test:integracao`, com o relógio controlado. A coleção também só faz a prévia da limpeza, porque a limpeza de verdade exclui simulações do banco em uso.
 
 ### Como rodar
 
@@ -102,11 +129,11 @@ A coleção [`insomnia/solar-gestao.json`](insomnia/solar-gestao.json) percorre 
 3. Abra o ambiente da coleção (**Base Environment**) e preencha `email_admin` e `senha_admin`. O arquivo não traz nenhuma senha. `base_url` já vem com `http://localhost:3333`; não é preciso selecionar outro ambiente.
 4. Rode os fluxos em ordem, pelo **Collection Runner** ou uma requisição por vez.
 
-**Para repetir em menos de 15 minutos, reinicie o servidor antes.** Cada execução faz 3 logins, e o limite é de 5 tentativas a cada 15 minutos por IP. Ele fica em memória, então reiniciar zera a contagem.
+**Para repetir em menos de 15 minutos, reinicie o servidor antes.** Cada execução faz 4 tentativas de login (uma delas com a senha antiga, que precisa falhar), e o limite é de 5 a cada 15 minutos por IP. Ele fica em memória, então reiniciar zera a contagem.
 
 ### O que fica no banco depois
 
-Cada execução deixa 1 cliente, 1 simulação, 1 orçamento aceito, 2 usuários desativados, 2 equipamentos inativos e o registro da importação, porque não há rota para apagar esses dados. Para manter um banco limpo, rode numa cópia:
+O cliente de teste é excluído na limpeza, com a simulação e o orçamento. Cada execução deixa 2 usuários desativados, 2 equipamentos inativos e o registro da importação, que ficam ligados ao histórico e não têm rota para apagar. Para manter um banco limpo, rode numa cópia:
 
 ```
 cd backend
@@ -126,7 +153,7 @@ O importador do Insomnia só reconhece o ambiente base quando o `parentId` dele 
 
 Compara o valor calculado pelo motor com o valor cobrado na conta de luz. Meta: **erro abaixo de 5%** no total de cada conta. Cada conta é um JSON em `src/tests/contas-reais/`, e `contas-reais.test.ts` roda todas.
 
-**Situação em 04/11/2026: nenhuma conta real ainda.** O motor está validado só pelos três exemplos resolvidos, com tarifas ilustrativas. As três contas reais aparecem como testes pendentes (`todo`). Performance ratio e simultaneidade seguem com os valores padrão, e toda simulação traz o alerta `PREMISSAS_NAO_CALIBRADAS`.
+**Situação em 18/11/2026:** a tarifa precisa vem da conta de luz de cada cliente, informada no formulário, e não de uma calibração com contas avulsas. Esta validação fica como conferência opcional do motor. Hoje ele está validado pelos três exemplos resolvidos, com tarifas ilustrativas. As três contas reais aparecem como testes pendentes (`todo`). Performance ratio e simultaneidade padrão só valem quando o cliente não informa o horário de consumo, e o aviso `PREMISSAS_ESTIMADAS` diz o que ficou com valor típico.
 
 | Caso | Regime | Cobrado | Calculado | Erro |
 | --- | --- | --- | --- | --- |
@@ -161,7 +188,6 @@ Rode `npm test`: a conta entra no teste e uma das pendências some.
 
 1. Se o erro passar de 5%, ajuste PR e simultaneidade em `parametros.json`, ou `icmsSobreFioB` em `tributos-por-uf.json`, e atualize a `versao`.
 2. Registre a mudança na tabela abaixo.
-3. Com as contas conferidas e o erro abaixo de 5%, mude `calibracao.calibrada` para `true`. O aviso `PREMISSAS_NAO_CALIBRADAS` deixa de aparecer, e fora da distribuidora das contas passa a aparecer `ESTIMATIVA_FORA_DA_REGIAO_CALIBRADA`.
 
 | Data | Parâmetro | Antes | Depois | Motivo |
 | --- | --- | --- | --- | --- |

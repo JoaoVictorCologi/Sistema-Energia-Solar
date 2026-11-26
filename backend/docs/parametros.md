@@ -6,7 +6,7 @@ Os valores que o cálculo usa ficam em três lugares, conforme quem os altera:
 | --- | --- | --- | --- |
 | `src/parametros/parametros.json` | Premissas técnicas e legais: Lei 14.300, PR, simultaneidade, fatores do telhado | Quem desenvolve | Revisão no Git e novo deploy |
 | `src/parametros/tributos-por-uf.json` | ICMS por UF, PIS e COFINS | Quem desenvolve | Revisão no Git e novo deploy |
-| Tabelas `configuracao_comercial` e `forma_pagamento` | Margem, instalação, custo de referência, validade, limite de desconto e formas de pagamento | Gestão, pelo painel | [API](api.md#configuração-comercial-e-formas-de-pagamento) |
+| Tabelas `configuracao_comercial` e `forma_pagamento` | Margem, exibição da mão de obra, validade, limite de desconto e formas de pagamento | Gestão, pelo painel | [API](api.md#configuração-comercial-e-formas-de-pagamento) |
 
 Tarifa, irradiação e indicadores econômicos não são parâmetros: vêm de fontes oficiais e ficam no banco ([integracoes-e-importacoes.md](integracoes-e-importacoes.md)).
 
@@ -23,23 +23,20 @@ parametros.performanceRatio;   // Decimal 0.78
 
 | Campo | Valor atual | Faixa aceita | Origem |
 | --- | --- | --- | --- |
-| `versao` | `2026-11-04` | Texto | Gravada em cada simulação |
-| `calibracao` | `calibrada: false`, CPFL Santa Cruz | — | Define o aviso de estimativa ([testes.md](testes.md#validação-com-contas-reais)) |
-| `fioBPercentualPorAno` | 2023: 15%, 2024: 30%, 2025: 45%, 2026: 60%, 2027: 75%, 2028: 90%, 2029: 100% | 0 a 1 | Lei 14.300, art. 27. De 2029 em diante é um cenário conservador |
+| `versao` | `2026-11-25` | Texto | Gravada em cada simulação |
+| `fioBPercentualPorAno` | 2023: 15%, 2024: 30%, 2025: 45%, 2026: 60%, 2027: 75%, 2028: 90%, 2029: 100% | 0 a 1 | Lei 14.300, art. 27. De 2029 em diante é um cenário de referência, até a ANEEL definir a regra do art. 17 ([detalhes](motor-de-calculo.md#limitações-do-modelo)) |
 | `consumoMinimoKwh` | Mono 30, bi 50, tri 100 | 0 a 1000 | REN ANEEL 1.000/2021 |
 | `performanceRatio` | 0,78 | 0,70 a 0,85 | Perdas típicas. A calibrar |
 | `degradacaoAnualPadrao` | 0,5% | 0,2% a 1% | Usada quando o módulo não informa |
 | `simultaneidade` | Abaixo | 0,10 a 0,70 | Valores iniciais. A calibrar |
-| `coberturaAlvo` | 100% | 50% a 120% | Fração do consumo anual que o sistema gera |
-| `coberturaMaximaSobreConsumoAtual` | 120% | 100% a 200% | A distribuidora costuma pedir comprovação de carga acima disso |
+| `coberturaAlvo` | 100% | 50% a 120% | Fração da energia compensável no ano que o sistema gera ([dimensionamento](motor-de-calculo.md#2-dimensionamento)) |
 | `horizonteAnos` | 25 | 1 a 40 | Garantia típica de desempenho dos módulos |
 | `validadeDosCreditosMeses` | 60 | 1 a 120 | REN ANEEL 1.000/2021 |
-| `moduloReferencia.potenciaW` | 550 | 100 a 800 | Módulo da simulação pública |
-| `inversoresReferenciaKw` | 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 50 e 75 | 0,5 a 1000 | Inversor da simulação pública |
 | `operacaoManutencaoAnual` | 0,5% do investimento | 0 a 3% | Sugestão inicial. A ajustar |
-| `trocaDoInversor` | Ano 12; 15% do investimento | Ano 10 a 15; 0 a 50% | Na simulação pública. No orçamento, o custo é o preço do inversor |
+| `trocaDoInversor.ano` | 12 | 10 a 15 | Ano da troca. O custo é o preço do inversor: o do kit padrão na simulação, a soma dos inversores da lista no orçamento |
+| `avisosDoOrcamento` | Acima de 120% e abaixo de 80% | Acima: 1 a 3; abaixo: 0,1 a 1 | Geração do primeiro ano sobre a energia que a conta consegue compensar. O orçamento avisa, sem limitar o sistema ([avisos](orcamentos.md#avisos)) |
 | `telhado` | Abaixo | Fatores de 0,3 a 1; área de 1 a 10 m² | Valores iniciais. A calibrar |
-| `contaDeLuz` | Alíquota de 10% a 45%; tolerância de 30% | 0 a 1 | Pegam digitação errada sem recusar contas reais |
+| `contaDeLuz` | Alíquota de 3% a 45%; tolerância de 30% | 0 a 1 | Pegam digitação errada sem recusar contas reais. O mínimo de 3% aceita conta isenta de ICMS, só com PIS e COFINS |
 
 **Simultaneidade**, por subgrupo e perfil de consumo informado:
 
@@ -54,7 +51,7 @@ parametros.performanceRatio;   // Decimal 0.78
 | Resposta | Opções e fatores |
 | --- | --- |
 | `horasDeSol` | `diaTodo` 1,00; `de6a8` 0,92; `de4a6` 0,80; `menosDe4` 0,65 |
-| `orientacao` | `norte` 1,00; `nordeste` e `noroeste` 0,96; `leste` e `oeste` 0,88; `sudeste` e `sudoeste` 0,80; `sul` 0,72; `plano` 0,90 |
+| `orientacao` | `norte` 1,00; `nordeste` e `noroeste` 0,96; `leste` e `oeste` 0,88; `sudeste` e `sudoeste` 0,80; `sul` 0,72. Telhado plano não tem orientação: vale só o fator de inclinação `plano` |
 | `inclinacao` | `plano` 0,90; `pouca` 0,94; `media` 1,00; `muita` 0,95 |
 
 **Ao mudar um valor:** atualize `versao` e explique a mudança em `fontes`. Simulações e orçamentos antigos guardam o que usaram, então não mudam.
@@ -65,10 +62,11 @@ Tem as 27 UFs. O ICMS segue a UF do município do cliente, não a distribuidora.
 
 ```ts
 import { tributosDaUf } from '../parametros/tributos.ts';
-tributosDaUf('SP', new Decimal(150));   // { icms: 0.12, pis: 0.01, cofins: 0.045, icmsSobreFioB: true }
+tributosDaUf('SP', new Decimal(150), 'B1');   // { icms: 0.12, pis: 0.01, cofins: 0.045, icmsSobreFioB: true }
+tributosDaUf('SP', new Decimal(150), 'B3');   // { icms: 0.18, pis: 0.01, cofins: 0.045, icmsSobreFioB: true }
 ```
 
-- **Faixas de ICMS:** ficam em ordem crescente e vale a primeira que comporta o consumo médio. Hoje, SP tem 12% até 200 kWh e 18% acima; RJ, 18% até 300 kWh e 22% acima; MT e SC, 12% até 150 kWh e 17% acima. As demais têm uma alíquota só: a geral do estado, porque a LC 194/2022 limita o ICMS da energia a ela.
+- **Faixas de ICMS:** ficam em ordem crescente e vale a primeira que comporta o consumo médio. As faixas reduzidas são da residência: valem só no B1. Rural (B2) e demais (B3) pagam a alíquota da última faixa, a geral; regimes especiais do rural ficam a conferir por UF. Hoje, SP tem 12% até 200 kWh e 18% acima; RJ, 18% até 300 kWh e 22% acima; MT e SC, 12% até 150 kWh e 17% acima. As demais têm uma alíquota só: a geral do estado, porque a LC 194/2022 limita o ICMS da energia a ela.
 - **PIS e COFINS:** média nacional estimada, de 1% e 4,5%. Variam por mês e por distribuidora.
 - **`icmsSobreFioB`:** `true` em todas as UFs, por ser o cenário conservador, até a conferência numa conta real de cliente GD II de cada UF.
 - **Conferência:** só SP tem fonte legal confirmada. Todas as outras estão marcadas "a conferir" no campo `fonte`.
@@ -87,9 +85,8 @@ Só insere: cada alteração é uma linha nova em `configuracao_comercial`. A ma
 
 | Campo | Valor inicial | Faixa | Uso |
 | --- | --- | --- | --- |
-| `margem` | 20% | 0 a 100% | Sobre equipamentos e instalação |
-| `instalacaoPorKwp` | R$ 700 | 0 a 100.000 | Custo de instalação no orçamento |
-| `custoReferenciaPorKwp` | R$ 4.000 | 1 a 100.000 | Investimento estimado na simulação pública |
+| `margem` | 20% | 0 a 100% | Sobre os itens do orçamento e sobre o kit padrão na simulação |
+| `maoDeObraNoOrcamento` | `item` | `item`, `nos_itens`, `no_total` | Como a mão de obra aparece no documento do cliente ([detalhes](orcamentos.md#documento-do-cliente)) |
 | `validadeDias` | 10 | 1 a 90 | Validade do orçamento |
 | `limiteDesconto` | 10% | 0 a 100% | Acima disso, o desconto exige justificativa |
 

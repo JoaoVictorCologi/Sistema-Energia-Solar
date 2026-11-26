@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { Aviso, BotaoComConfirmacao, Cartao, classeDoBotaoPerigoso, classeDoBotaoSecundario, EstadoDaCarga, Titulo } from '../../components/admin/Pecas.tsx';
 import { CampoDeSelecao, CampoDeTexto } from '../../components/formulario/Campos.tsx';
 import { useAuth } from '../../contexts/AuthContext.tsx';
@@ -47,7 +48,7 @@ function NovoUsuario({ aoCadastrar }: { aoCadastrar: () => void }) {
           <CampoDeTexto id="novo-senha" rotulo="Senha inicial" type="password" autoComplete="new-password" value={campos.senha} erro={erro?.campos.senha} ajuda="De 10 a 72 caracteres." onChange={(evento) => mudar({ senha: evento.target.value })} />
           <SelecaoDePapel id="novo-papel" papeis={papeisQuePodeAtribuir(usuario?.papel)} valor={campos.papel} erro={erro?.campos.papel} aoMudar={(papel) => mudar({ papel })} />
         </div>
-        {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+        {mensagemGeral(erro, ['nome', 'email', 'senha', 'papel']) && <Aviso>{mensagemGeral(erro, ['nome', 'email', 'senha', 'papel'])}</Aviso>}
         <button type="submit" disabled={ocupado} className={classeDoBotaoSecundario + ' self-start'}>{ocupado ? 'Cadastrando…' : 'Cadastrar usuário'}</button>
       </form>
     </Cartao>
@@ -55,7 +56,7 @@ function NovoUsuario({ aoCadastrar }: { aoCadastrar: () => void }) {
 }
 
 function EditarUsuario({ alvo, aoSalvar }: { alvo: UsuarioDaEquipe & { papel: PapelEditavel }; aoSalvar: () => void }) {
-  const { usuario } = useAuth();
+  const { usuario, recarregarUsuario } = useAuth();
   const [campos, setCampos] = useState({ nome: alvo.nome, email: alvo.email, papel: alvo.papel });
   const { executar, ocupado, erro } = useAcao();
   const mudar = (mudanca: Partial<typeof campos>) => setCampos((atual) => ({ ...atual, ...mudanca }));
@@ -69,7 +70,10 @@ function EditarUsuario({ alvo, aoSalvar }: { alvo: UsuarioDaEquipe & { papel: Pa
       ...(campos.email.trim() !== alvo.email && { email: campos.email.trim() }),
       ...(campos.papel !== alvo.papel && { papel: campos.papel }),
     }));
-    if (salvo) aoSalvar();
+    if (!salvo) return;
+    // O cabeçalho e Minha conta mostram o usuário da sessão, lido uma vez ao entrar.
+    if (usuario?.id === alvo.id) await recarregarUsuario();
+    aoSalvar();
   }
 
   return (
@@ -79,7 +83,7 @@ function EditarUsuario({ alvo, aoSalvar }: { alvo: UsuarioDaEquipe & { papel: Pa
         <CampoDeTexto id={`editar-email-${alvo.id}`} rotulo="E-mail" type="email" value={campos.email} erro={erro?.campos.email} onChange={(evento) => mudar({ email: evento.target.value })} />
         <SelecaoDePapel id={`editar-papel-${alvo.id}`} papeis={papeis} valor={campos.papel} erro={erro?.campos.papel} aoMudar={(papel) => mudar({ papel })} />
       </div>
-      {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+      {mensagemGeral(erro, ['nome', 'email', 'papel']) && <Aviso>{mensagemGeral(erro, ['nome', 'email', 'papel'])}</Aviso>}
       <button type="submit" disabled={ocupado} className={classeDoBotaoSecundario + ' self-start'}>{ocupado ? 'Salvando…' : 'Salvar alterações'}</button>
     </form>
   );
@@ -99,11 +103,12 @@ function NovaSenha({ alvo }: { alvo: UsuarioDaEquipe }) {
 
   return (
     <form onSubmit={trocar} noValidate className="flex flex-col gap-3">
-      <CampoDeTexto id={`senha-${alvo.id}`} rotulo="Nova senha" type="password" autoComplete="new-password" value={senha} erro={erro?.campos.senha} ajuda="De 10 a 72 caracteres." onChange={(evento) => setSenha(evento.target.value)} />
-      {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+      <CampoDeTexto id={`senha-${alvo.id}`} rotulo="Nova senha" type="password" autoComplete="new-password" value={senha} erro={erro?.campos.senha}
+        ajuda="De 10 a 72 caracteres. As sessões abertas dessa pessoa são encerradas na hora." onChange={(evento) => setSenha(evento.target.value)} />
+      {mensagemGeral(erro, ['senha']) && <Aviso>{mensagemGeral(erro, ['senha'])}</Aviso>}
       <div className="flex items-center gap-3">
         <button type="submit" disabled={ocupado} className={classeDoBotaoSecundario}>{ocupado ? 'Salvando…' : 'Redefinir senha'}</button>
-        {trocada && <span role="status" className="text-sm text-muted-foreground">Senha redefinida.</span>}
+        {trocada && <span role="status" className="text-sm text-muted-foreground">Senha redefinida. As sessões abertas dessa pessoa foram encerradas.</span>}
       </div>
     </form>
   );
@@ -127,6 +132,10 @@ function ExcluirUsuario({ alvo, aoExcluir }: { alvo: UsuarioDaEquipe; aoExcluir:
   );
 }
 
+function LinkParaMinhaConta() {
+  return <Link to="/admin/minha-conta" className="font-semibold text-brand-blue underline underline-offset-4">Trocar a minha senha em Minha conta</Link>;
+}
+
 function ItemDoUsuario({ alvo, aoMudar }: { alvo: UsuarioDaEquipe; aoMudar: () => void }) {
   const { usuario } = useAuth();
   const proprio = usuario?.id === alvo.id;
@@ -140,13 +149,14 @@ function ItemDoUsuario({ alvo, aoMudar }: { alvo: UsuarioDaEquipe; aoMudar: () =
           <span className="text-muted-foreground">desde {formatarDiaDoInstante(alvo.criadoEm)}</span>
         </summary>
         <div className="flex flex-col gap-6 border-t border-border p-4">
-          {/* O usuário da TI é alterado apenas por script: a API recusa (403) qualquer alteração por aqui. */}
+          {/* A conta da TI não muda pela gestão de usuários: a API recusa (403). Só a própria TI troca a senha, em Minha conta. */}
           {alvo.papel === 'admin'
-            ? <p className="text-sm text-muted-foreground">O usuário da TI é criado e alterado só pelo script da equipe técnica.</p>
+            ? <p className="text-sm text-muted-foreground">A conta da TI não é alterada pela gestão de usuários.{proprio && <> <LinkParaMinhaConta /></>}</p>
             : (
               <>
                 <EditarUsuario alvo={alvo as UsuarioDaEquipe & { papel: PapelEditavel }} aoSalvar={aoMudar} />
-                <NovaSenha alvo={alvo} />
+                {/* A própria senha se troca informando a atual: a redefinição pela gestão responde 409 na própria conta. */}
+                {proprio ? <p className="text-sm"><LinkParaMinhaConta /></p> : <NovaSenha alvo={alvo} />}
                 {!proprio && <ExcluirUsuario alvo={alvo} aoExcluir={aoMudar} />}
               </>
             )}

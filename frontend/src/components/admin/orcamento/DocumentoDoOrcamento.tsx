@@ -1,5 +1,8 @@
 import { Alertas, Cartao, descreverSistema, ListaDePremissas } from '../../simulador/BlocosDoResultado.tsx';
+import { ExplicacaoDaBandeira } from '../../simulador/ExplicacaoDaBandeira.tsx';
+import { ExplicacaoDoFioB } from '../../simulador/ExplicacaoDoFioB.tsx';
 import { GraficoConsumoGeracao, TabelaMesAMes } from '../../simulador/GraficoConsumoGeracao.tsx';
+import { descreverQuantidade } from '../../../dados/cadastro.ts';
 import { empresa } from '../../../dados/empresa.ts';
 import type { Proposta } from '../../../services/api.ts';
 import { formatarAnos, formatarData, formatarNumero, formatarReais } from '../../../utils/formatar.ts';
@@ -7,20 +10,20 @@ import { descreverCondicao } from './Condicoes.tsx';
 
 const classeDoTitulo = 'mb-4 font-heading text-xl font-medium text-brand-blue';
 
-// Documento entregue ao cliente, impresso ou em PDF. Margem, justificativas e observações internas nunca entram aqui.
+// Documento entregue ao cliente, impresso ou em PDF. Custo, margem, justificativas e observações internas nunca entram aqui.
 export function DocumentoDoOrcamento({ proposta }: { proposta: Proposta }) {
   return (
     <article className="flex flex-col gap-10 bg-white print:gap-6">
       <Cabecalho proposta={proposta} />
       <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4">
-        <Cartao rotulo="Sistema" valor={`${formatarNumero(proposta.dimensionamento.kwpInstalado, 2)} kWp`}>{descreverSistema(proposta.dimensionamento)}</Cartao>
-        <Cartao rotulo="Valor final" valor={formatarReais(proposta.investimento, true)}>Equipamentos e instalação. Válido até {formatarData(proposta.validaAte)}.</Cartao>
+        <Cartao rotulo="Sistema" valor={`${formatarNumero(proposta.dimensionamento.kwpInstalado, 2)} kWp`}>{descreverSistema(proposta.dimensionamento, numeroDeInversores(proposta))}</Cartao>
+        <Cartao rotulo="Valor final" valor={formatarReais(proposta.investimento, true)}>Equipamentos, materiais e instalação. Válido até {formatarData(proposta.validaAte)}.</Cartao>
         <Cartao rotulo="Economia por mês" valor={formatarReais(proposta.indicadores.economiaMensalMedia)}>Média do primeiro ano.</Cartao>
         <Cartao rotulo="Retorno do investimento" valor={formatarAnos(proposta.indicadores.paybackSimplesAnos)}>
           Economia de {formatarReais(proposta.indicadores.economiaTotal, true)} em 25 anos.
         </Cartao>
       </dl>
-      <Equipamentos proposta={proposta} />
+      <ItensInclusos proposta={proposta} />
       <ValorFinal proposta={proposta} />
       <CondicoesDePagamento proposta={proposta} />
       <EstimadoVersusOrcamento proposta={proposta} />
@@ -29,10 +32,24 @@ export function DocumentoDoOrcamento({ proposta }: { proposta: Proposta }) {
         <GraficoConsumoGeracao meses={proposta.primeiroAno} pedido={proposta.pedido} />
         <div className="print:hidden"><TabelaMesAMes meses={proposta.primeiroAno} /></div>
       </section>
+      {/* Orçamentos gravados antes de o Fio B entrar no cálculo não trazem o bloco. */}
+      {proposta.fioB !== undefined && (
+        <section className="break-inside-avoid">
+          <h2 className={classeDoTitulo}>Fio B da Lei 14.300</h2>
+          <ExplicacaoDoFioB fioB={proposta.fioB} />
+        </section>
+      )}
+      {/* Ausente nos orçamentos antigos e null sem histórico de bandeiras. */}
+      {proposta.bandeira && (
+        <section className="break-inside-avoid">
+          <h2 className={classeDoTitulo}>Bandeira tarifária</h2>
+          <ExplicacaoDaBandeira bandeira={proposta.bandeira} />
+        </section>
+      )}
       <section className="break-inside-avoid">
         <h2 className={classeDoTitulo}>Premissas do cálculo</h2>
         <ListaDePremissas premissas={proposta.premissas} indicadores={proposta.indicadores} />
-        <div className="print:hidden"><Alertas alertas={proposta.alertas} todos /></div>
+        <div className="print:hidden"><Alertas alertas={proposta.alertas} /></div>
       </section>
       <Rodape proposta={proposta} />
     </article>
@@ -64,26 +81,44 @@ function Cabecalho({ proposta }: { proposta: Proposta }) {
   );
 }
 
-function Equipamentos({ proposta }: { proposta: Proposta }) {
-  const { modulo, inversor } = proposta.equipamentos;
-  const linhas = [
-    { item: 'Módulo fotovoltaico', equipamento: modulo, potencia: `${formatarNumero(modulo.potenciaW)} W` },
-    { item: 'Inversor', equipamento: inversor, potencia: `${formatarNumero(inversor.potenciaW / 1000, 1)} kW` },
-  ];
+// Sem valores por item, a mão de obra não aparece na lista: o total é do conjunto, com a instalação.
+const rotuloDoTotal = ({ documento }: Proposta) => (documento && !documento.mostraValores ? 'Valor do conjunto, com instalação' : 'Total dos itens');
+
+// Só a contagem: o detalhe de cada inversor, com o custo, fica com a equipe.
+const numeroDeInversores = ({ itens = [] }: Proposta) => itens.filter((item) => item.tipo === 'inversor').reduce((total, item) => total + item.quantidade, 0);
+
+// A lista vem pronta da API, sem custo. Os valores, quando aparecem, somam o preço calculado; a mão de obra pode vir
+// embutida nos itens ou só no total, conforme a configuração comercial.
+function ItensInclusos({ proposta }: { proposta: Proposta }) {
+  const { documento, precos } = proposta;
+  if (!documento || documento.itens.length === 0) return null;
+  const departamentos = [...new Set(documento.itens.map((item) => item.departamento))];
+  const colunas = documento.mostraValores ? 3 : 2;
   return (
-    <section className="break-inside-avoid">
-      <h2 className={classeDoTitulo}>Equipamentos</h2>
+    <section>
+      <h2 className={classeDoTitulo}>Itens inclusos</h2>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[480px] text-left text-sm">
-          <thead className="border-b border-border text-xs text-muted-foreground"><tr><th scope="col" className="py-2">Item</th><th scope="col" className="py-2">Fabricante e modelo</th><th scope="col" className="py-2">Potência</th><th scope="col" className="py-2 text-right">Quantidade</th></tr></thead>
-          <tbody>
-            {linhas.map(({ item, equipamento, potencia }) => (
-              <tr key={item} className="border-b border-border">
-                <td className="py-2">{item}</td><td className="py-2">{equipamento.fabricante} {equipamento.modelo}</td><td className="py-2">{potencia}</td>
-                <td className="py-2 text-right tabular-nums">{equipamento.quantidade}</td>
-              </tr>
-            ))}
-          </tbody>
+        <table className="w-full min-w-[420px] text-left text-sm">
+          <thead className="border-b border-border text-xs text-muted-foreground">
+            <tr><th scope="col" className="py-2">Item</th><th scope="col" className="py-2 text-right">Quantidade</th>{documento.mostraValores && <th scope="col" className="py-2 text-right">Valor</th>}</tr>
+          </thead>
+          {departamentos.map((departamento) => (
+            <tbody key={departamento} className="break-inside-avoid">
+              <tr><th scope="rowgroup" colSpan={colunas} className="pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{departamento}</th></tr>
+              {documento.itens.filter((item) => item.departamento === departamento).map((item, indice) => (
+                <tr key={`${item.nome}-${indice}`} className="border-b border-border">
+                  <td className="py-2 pr-4">{item.nome}</td>
+                  <td className="py-2 text-right whitespace-nowrap tabular-nums">{descreverQuantidade(item.quantidade, item.unidade)}</td>
+                  {documento.mostraValores && <td className="py-2 pl-4 text-right whitespace-nowrap tabular-nums">{item.valor === null ? '—' : formatarReais(item.valor)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          ))}
+          {precos.calculado !== undefined && (
+            <tfoot className="break-inside-avoid">
+              <tr className="font-semibold"><th scope="row" colSpan={colunas - 1} className="py-2 text-left">{rotuloDoTotal(proposta)}</th><td className="py-2 pl-4 text-right tabular-nums">{formatarReais(precos.calculado)}</td></tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </section>
@@ -98,7 +133,7 @@ function ValorFinal({ proposta }: { proposta: Proposta }) {
     <section className="break-inside-avoid">
       <h2 className={classeDoTitulo}>Valor do orçamento</h2>
       <dl className="divide-y divide-border border-y border-border text-sm">
-        <div className="flex justify-between gap-4 py-2"><dt>Sistema instalado</dt><dd className="tabular-nums">{formatarReais(precos.calculado)}</dd></div>
+        <div className="flex justify-between gap-4 py-2"><dt>{rotuloDoTotal(proposta)}</dt><dd className="tabular-nums">{formatarReais(precos.calculado)}</dd></div>
         {ajustes.map((ajuste) => (
           <div key={ajuste.id} className="flex justify-between gap-4 py-2"><dt>{ajuste.descricao}</dt><dd className="tabular-nums">{ajuste.valorEmReais > 0 ? '+ ' : ''}{formatarReais(ajuste.valorEmReais)}</dd></div>
         ))}

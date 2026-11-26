@@ -1,27 +1,28 @@
 // Simulação pública em qualquer município do Brasil: só lê o banco (tarifa, irradiação, indicadores) e os
 // arquivos de parâmetros; nunca chama a ANEEL.
 import { Decimal } from 'decimal.js';
-import { dimensionar } from '../motor/dimensionamento.ts';
 import { tarifaComImpostos, type Tributos } from '../motor/tarifa.ts';
-import { simular, type EntradaSimulacao, type PremissasDaSimulacao } from '../motor/simular.ts';
+import { dimensionarSimulacao, simular, type EntradaSimulacao, type PremissasDaSimulacao } from '../motor/simular.ts';
 import { fracao, kwh, reais, reaisPorKwh, type Alerta } from '../motor/tipos.ts';
 import { ErroHttp } from '../middlewares/erros.ts';
 import { parametros } from '../parametros/parametros.ts';
 import { tributosDaUf } from '../parametros/tributos.ts';
-import { listarFormasDePagamento, type ConfiguracaoVigente } from '../repositories/configuracoesRepository.ts';
+import type { ConfiguracaoVigente } from '../repositories/configuracoesRepository.ts';
 import { buscarMunicipio } from '../repositories/municipiosRepository.ts';
 import { buscarUltimoIndicador } from '../repositories/indicadoresRepository.ts';
 import { buscarIrradiacaoDoMunicipio, type IrradiacaoGravada } from '../repositories/irradiacaoRepository.ts';
 import { inserirSimulacao } from '../repositories/simulacoesRepository.ts';
 import { buscarTarifaVigente, buscarUltimaTarifaComFioB, type FiltroDeTarifa, type TarifaGravada } from '../repositories/tarifasRepository.ts';
-import { hojeEmSaoPaulo } from '../utils/datas.ts';
+import { hojeEmSaoPaulo, somarMeses } from '../utils/datas.ts';
+import { adicionalDoMes, buscarHistoricoDeBandeiras, type HistoricoDeBandeiras } from './bandeirasService.ts';
+import { carregarKitDoSimulador, comoComposicaoGravada, comporKit, type ComposicaoDoKit, type KitCompleto } from './kitsService.ts';
 import { consultarCep, type LocalDoCep } from './cepService.ts';
 import { obterConfiguracaoVigente } from './configuracoesService.ts';
 import {
-  alertasDasRespostas, aliquotaDaConta, coberturaDoPedido, consumoDoPedido, estimarParcela, fatorDoTelhado, modulosNaArea, origemDasPremissas, regimeDoPedido,
+  alertasDasRespostas, aliquotaDaConta, consumoDoPedido, fatorDoTelhado, modulosNaArea, origemDasPremissas,
   simultaneidadeDoPedido, type OrigemDasPremissas, type RespostasDoCliente, type RevisaoDePremissas, type Subgrupo,
 } from './refinamento.ts';
-import { formatarSimulacao, type SimulacaoFormatada } from './simulacaoFormato.ts';
+import { formatarSimulacao, resumoParaOCliente, type SimulacaoFormatada } from './simulacaoFormato.ts';
 
 export type TipoLigacao = 'monofasico' | 'bifasico' | 'trifasico';
 
@@ -61,6 +62,7 @@ export interface Referencias {
   // Início da vigência de onde veio o Fio B, quando a vigência atual não tem o componente publicado.
   fioBDaVigencia: string | null;
   irradiacao: IrradiacaoGravada;
+  bandeiras: HistoricoDeBandeiras;
   reajusteAnual: Decimal;
   taxaDesconto: Decimal;
   configuracao: ConfiguracaoVigente;
@@ -82,19 +84,20 @@ async function completarFioB(tarifa: TarifaGravada, filtro: FiltroDeTarifa): Pro
 // Faltando qualquer referência, a simulação não roda: um resultado parcial enganaria o cliente.
 export async function buscarReferencias(codigoIbge: number, subgrupo: Subgrupo, hoje: string, distribuidora: DistribuidoraEscolhida): Promise<Referencias> {
   const filtro = { cnpj: distribuidora.cnpj, subgrupo, ...CLASSE_DO_SUBGRUPO[subgrupo], data: hoje };
-  const [municipio, tarifa, irradiacao, ipca, selic, configuracao] = await Promise.all([
+  const [municipio, tarifa, irradiacao, ipca, selic, configuracao, bandeiras] = await Promise.all([
     buscarMunicipio(codigoIbge),
     buscarTarifaVigente(filtro),
     buscarIrradiacaoDoMunicipio(codigoIbge),
     buscarUltimoIndicador(SERIE_IPCA_12_MESES),
     buscarUltimoIndicador(SERIE_SELIC_META),
     obterConfiguracaoVigente(),
+    buscarHistoricoDeBandeiras(hoje.slice(0, 7)),
   ]);
   const fioB = tarifa ? await completarFioB(tarifa, filtro) : null;
   if (!municipio || !tarifa || !fioB || !irradiacao || !ipca || !selic) throw dadosIndisponiveis();
   return {
     uf: municipio.uf, distribuidora, tarifa: { ...tarifa, fioB: fioB.fioB }, fioBDaVigencia: fioB.fioBDaVigencia,
-    irradiacao, reajusteAnual: ipca.valor.div(100), taxaDesconto: selic.valor.div(100), configuracao,
+    irradiacao, bandeiras, reajusteAnual: ipca.valor.div(100), taxaDesconto: selic.valor.div(100), configuracao,
   };
 }
 
@@ -131,7 +134,7 @@ function premissasDoSistema(pedido: DadosDoPedido, referencias: Referencias, rev
     consumoMensal: consumoDoPedido(pedido.consumoMedioKwh, pedido).map(kwh),
     hspMensal: referencias.irradiacao.hspMensal.map((hsp) => hsp.times(fator)),
     performanceRatio: fracao(revisao.performanceRatio ?? parametros.performanceRatio),
-    coberturaAlvo: fracao(coberturaDoPedido(parametros.coberturaAlvo, pedido.consumoMedioKwh, pedido)),
+    coberturaAlvo: fracao(parametros.coberturaAlvo),
     numeroMaximoDeModulos: modulosNaArea(pedido.telhado?.areaM2),
     numeroFixoDeModulos: revisao.quantidadeDeModulos,
   };
@@ -157,43 +160,55 @@ function montarPremissas(pedido: DadosDoPedido, referencias: Referencias, custoD
 }
 
 // Mesmo dimensionamento que o motor fará: o preço precisa do número de módulos antes de simular.
-export function dimensionarPedido(pedido: DadosDoPedido, referencias: Referencias, potenciaModuloW: Decimal, inversoresKw: Decimal[], revisao: RevisaoDePremissas = {}) {
-  return dimensionar({ ...premissasDoSistema(pedido, referencias, revisao), potenciaModuloW, inversoresKw });
+// Só o tamanho do sistema, com a mesma entrada da simulação: o alvo depende da tarifa, do Fio B e da simultaneidade.
+export function dimensionarPedido(
+  pedido: DadosDoPedido, referencias: Referencias, hoje: string, potenciaModuloW: Decimal, inversoresKw: Decimal[], revisao: RevisaoDePremissas = {},
+) {
+  const equipamentos = {
+    modulo: { potenciaW: potenciaModuloW, degradacaoAnual: parametros.degradacaoAnualPadrao }, inversoresKw, investimento: new Decimal(0), custoDaTrocaDoInversor: new Decimal(0),
+  };
+  return dimensionarSimulacao(montarEntrada(pedido, referencias, hoje, equipamentos, revisao));
 }
 
-// Estimativa da simulação pública (kWp × custo de referência); a tela avisa "valor final na proposta".
-function equipamentosDeReferencia(pedido: DadosDoPedido, referencias: Referencias): EquipamentosDaEntrada {
-  const { kwpInstalado } = dimensionarPedido(pedido, referencias, parametros.moduloReferencia.potenciaW, []);
-  const investimento = kwpInstalado.times(referencias.configuracao.custoReferenciaPorKwp);
+// Estimativa da simulação pública: o kit padrão para o sistema dimensionado, com a margem, como no orçamento.
+// A tela avisa "valor final na proposta". A troca do inversor custa o inversor escolhido.
+function equipamentosDoKit(pedido: DadosDoPedido, referencias: Referencias, hoje: string, kit: KitCompleto): EquipamentosDaEntrada & { composicao: ComposicaoDoKit } {
+  const inversoresKw = kit.inversores.map((inversor) => inversor.potenciaW.div(1000));
+  const composicao = comporKit(kit, dimensionarPedido(pedido, referencias, hoje, kit.modulo.potenciaW, inversoresKw));
   return {
-    modulo: { potenciaW: parametros.moduloReferencia.potenciaW, degradacaoAnual: parametros.degradacaoAnualPadrao },
-    inversoresKw: parametros.inversoresReferenciaKw,
-    investimento,
-    custoDaTrocaDoInversor: investimento.times(parametros.trocaDoInversor.fracaoDoInvestimento),
+    modulo: { potenciaW: kit.modulo.potenciaW, degradacaoAnual: kit.modulo.degradacaoAnual ?? parametros.degradacaoAnualPadrao },
+    inversoresKw,
+    investimento: composicao.subtotal.times(referencias.configuracao.margem.plus(1)).toDecimalPlaces(2),
+    custoDaTrocaDoInversor: composicao.inversor.preco,
+    composicao,
   };
 }
 
 function tributosDoEstado(pedido: DadosDoPedido, uf: string) {
-  const { icms, pis, cofins, icmsSobreFioB } = tributosDaUf(uf, pedido.consumoMedioKwh);
+  const { icms, pis, cofins, icmsSobreFioB } = tributosDaUf(uf, pedido.consumoMedioKwh, pedido.subgrupo);
   return { icms: fracao(icms), pis: fracao(pis), cofins: fracao(cofins), icmsSobreFioB };
 }
 
 // A conta do cliente já traz todos os tributos: a alíquota implícita substitui o ICMS (PIS e COFINS ficam na média).
+// Ela traz também a bandeira do mês dela (o informado na conta, ou o mais recente do histórico), que sai antes de achar a alíquota.
 export function tributosDoPedido(pedido: DadosDoPedido, referencias: Referencias): { tributos: Tributos; contaUsada: boolean; contaIgnorada: boolean } {
   const tributos = tributosDoEstado(pedido, referencias.uf);
   const { te, tusd } = referencias.tarifa;
-  const semImpostos = { te: reaisPorKwh(te), tusd: reaisPorKwh(tusd), fioB: reaisPorKwh(0), adicionalBandeira: reaisPorKwh(0) };
-  const aliquota = aliquotaDaConta(pedido.conta, te.plus(tusd), tarifaComImpostos(semImpostos, tributos));
+  const bandeiraDaConta = adicionalDoMes(referencias.bandeiras, pedido.conta?.mesReferencia ?? pedido.historicoDeConsumo?.mesMaisRecente);
+  const semImpostos = { te: reaisPorKwh(te), tusd: reaisPorKwh(tusd), fioB: reaisPorKwh(0), adicionalBandeira: reaisPorKwh(bandeiraDaConta) };
+  const consumoMinimo = new Decimal(parametros.consumoMinimoKwh[pedido.tipoLigacao]);
+  const aliquota = aliquotaDaConta(pedido.conta, te.plus(tusd).plus(bandeiraDaConta), tarifaComImpostos(semImpostos, tributos), consumoMinimo);
   if (!aliquota) return { tributos, contaUsada: false, contaIgnorada: pedido.conta !== undefined };
-  return { tributos: { ...tributos, icms: fracao(aliquota.minus(tributos.pis).minus(tributos.cofins)) }, contaUsada: true, contaIgnorada: false };
+  // Conta isenta de ICMS traz só PIS e COFINS, que variam a cada mês em torno da média: o ICMS fica em zero, nunca negativo.
+  return { tributos: { ...tributos, icms: fracao(Decimal.max(0, aliquota.minus(tributos.pis).minus(tributos.cofins))) }, contaUsada: true, contaIgnorada: false };
 }
 
-// Entrada completa do motor. Sem equipamentos informados, usa os de referência da simulação pública.
+// Entrada completa do motor, com os equipamentos do kit padrão (simulação pública) ou os escolhidos no orçamento.
 export function montarEntrada(
   pedido: DadosDoPedido,
   referencias: Referencias,
   hoje: string,
-  equipamentos: EquipamentosDaEntrada = equipamentosDeReferencia(pedido, referencias),
+  equipamentos: EquipamentosDaEntrada,
   revisao: RevisaoDePremissas = {},
 ): EntradaSimulacao {
   const { tarifa } = referencias;
@@ -201,53 +216,67 @@ export function montarEntrada(
   return {
     consumoMensal: sistema.consumoMensal,
     hspMensal: sistema.hspMensal,
-    tarifa: { te: reaisPorKwh(tarifa.te), tusd: reaisPorKwh(tarifa.tusd), fioB: reaisPorKwh(tarifa.fioB), adicionalBandeira: reaisPorKwh(0) },
+    tarifa: { te: reaisPorKwh(tarifa.te), tusd: reaisPorKwh(tarifa.tusd), fioB: reaisPorKwh(tarifa.fioB), adicionalBandeira: reaisPorKwh(referencias.bandeiras.adicionalMedio) },
     tributos: tributosDoPedido(pedido, referencias).tributos,
     modulo: { potenciaW: equipamentos.modulo.potenciaW, degradacaoAnual: fracao(equipamentos.modulo.degradacaoAnual) },
     inversoresKw: equipamentos.inversoresKw,
     investimento: reais(equipamentos.investimento),
     inicio: mesSeguinte(hoje),
-    regime: regimeDoPedido(pedido.solarExistente),
+    regime: 'GD_II',
     premissas: montarPremissas(pedido, referencias, equipamentos.custoDaTrocaDoInversor, revisao),
   };
 }
 
-// PR e simultaneidade não vêm de API. Sem contas reais conferidas, são valores típicos em todo lugar;
-// depois da calibração, só a distribuidora das contas deixa de ter o aviso. O que o cliente informou sai da frase.
-function alertaDeCalibracao(distribuidora: DistribuidoraEscolhida, origem: OrigemDasPremissas): Alerta[] {
-  const { calibracao } = parametros;
-  const plural = origem.simultaneidade === 'estimado';
-  const assunto = plural ? 'Aproveitamento do sistema e consumo simultâneo' : 'Aproveitamento do sistema';
-  const valorTipico = plural ? 'são valores típicos' : 'é um valor típico';
-  if (!calibracao.calibrada) {
-    const semCalibracao = plural ? 'ainda não calibrados' : 'ainda não calibrado';
-    return [{ codigo: 'PREMISSAS_NAO_CALIBRADAS', mensagem: `${assunto} ${valorTipico}, ${semCalibracao} com contas reais: o resultado é uma estimativa.` }];
-  }
-  if (distribuidora.cnpj === calibracao.cnpj) return [];
-  const calibrado = plural ? 'foram calibrados' : 'foi calibrado';
-  return [{ codigo: 'ESTIMATIVA_FORA_DA_REGIAO_CALIBRADA', mensagem: `${assunto} ${calibrado} com contas da ${calibracao.sigla}: para ${distribuidora.sigla}, ${valorTipico} e o resultado é uma estimativa.` }];
+// O que o cliente pode informar no formulário; sem resposta, fica o valor típico (ou o oficial, no caso dos impostos).
+const PREMISSAS_DO_CLIENTE: [keyof OrigemDasPremissas, string][] = [
+  ['tributos', 'os impostos da conta de luz'], ['consumoMensal', 'o consumo de cada mês'], ['simultaneidade', 'o horário de consumo'], ['telhado', 'o telhado'],
+];
+
+// A precisão vem dos dados da casa: o aviso lista o que ficou com valor típico e some quando o cliente informa tudo.
+function alertaDePremissasEstimadas(origem: OrigemDasPremissas): Alerta[] {
+  const faltando = PREMISSAS_DO_CLIENTE.filter(([premissa]) => origem[premissa] === 'estimado').map(([, nome]) => nome);
+  if (faltando.length === 0) return [];
+  const lista = faltando.length === 1 ? faltando[0] : `${faltando.slice(0, -1).join(', ')} e ${faltando.at(-1)}`;
+  return [{ codigo: 'PREMISSAS_ESTIMADAS', mensagem: `Estimativa com valores típicos para ${lista}; com esses dados, o resultado fica mais preciso.` }];
 }
 
-// Avisos sobre os dados usados: tarifa vencida, Fio B de vigência anterior e premissas sem calibração.
+// O Fio B vale para a região só quando a ANEEL o publicou para a tarifa vigente, e essa tarifa não venceu.
+export function fioBPublicado(referencias: Referencias, hoje: string): boolean {
+  const { tarifa, fioBDaVigencia } = referencias;
+  return fioBDaVigencia === null && !(tarifa.fimVigencia && tarifa.fimVigencia < hoje);
+}
+
+// Sem histórico, a média é zero (bandeira verde). A bandeira do mês sai no fim do mês anterior: até um mês de atraso é normal.
+function alertaDeBandeiras({ meses }: HistoricoDeBandeiras, hoje: string): Alerta[] {
+  if (meses.length === 0) return [{ codigo: 'BANDEIRAS_DESATUALIZADAS', mensagem: 'Sem o histórico de bandeiras da ANEEL: a estimativa considera bandeira verde.' }];
+  const maisRecente = meses[0].mes;
+  if (maisRecente >= somarMeses(hoje.slice(0, 7), -1)) return [];
+  return [{ codigo: 'BANDEIRAS_DESATUALIZADAS', mensagem: `A última bandeira importada da ANEEL é de ${maisRecente}: a média usa os meses até ela.` }];
+}
+
+// Avisos sobre os dados usados: tarifa vencida, Fio B de vigência anterior, bandeiras e premissas com valor típico.
 export function alertasDasReferencias(referencias: Referencias, hoje: string, origem: OrigemDasPremissas): Alerta[] {
   const alertas: Alerta[] = [];
-  const { tarifa, fioBDaVigencia, distribuidora } = referencias;
+  const { tarifa, fioBDaVigencia } = referencias;
   if (tarifa.fimVigencia && tarifa.fimVigencia < hoje) {
     alertas.push({ codigo: 'TARIFA_DESATUALIZADA', mensagem: `A tarifa usada venceu em ${tarifa.fimVigencia}; a nova ainda não foi importada da ANEEL.` });
   }
   if (fioBDaVigencia) {
     alertas.push({ codigo: 'FIO_B_DA_VIGENCIA_ANTERIOR', mensagem: `A ANEEL ainda não publicou o Fio B desta tarifa: usamos o de ${fioBDaVigencia}, corrigido pela variação da TUSD.` });
   }
-  alertas.push(...alertaDeCalibracao(distribuidora, origem));
+  alertas.push(...alertaDeBandeiras(referencias.bandeiras, hoje), ...alertaDePremissasEstimadas(origem));
   return alertas;
 }
 
-export async function simularEconomia(pedido: PedidoDeSimulacao, agora = new Date()): Promise<SimulacaoFormatada & { codigo: string }> {
+// Grava o resultado completo, para a área restrita, e devolve ao visitante só o resumo.
+export async function simularEconomia(pedido: PedidoDeSimulacao, agora = new Date()): Promise<ReturnType<typeof resumoParaOCliente> & { codigo: string }> {
   const hoje = hojeEmSaoPaulo(agora);
   const local = await consultarCep(pedido.cep, hoje);
   const distribuidora = escolherDistribuidora(local, pedido.distribuidora);
-  const referencias = await buscarReferencias(local.codigoIbge, pedido.subgrupo, hoje, distribuidora);
-  const entrada = montarEntrada(pedido, referencias, hoje);
+  const [referencias, kit] = await Promise.all([buscarReferencias(local.codigoIbge, pedido.subgrupo, hoje, distribuidora), carregarKitDoSimulador()]);
+  if (!kit) throw dadosIndisponiveis();
+  const { composicao, ...equipamentos } = equipamentosDoKit(pedido, referencias, hoje, kit);
+  const entrada = montarEntrada(pedido, referencias, hoje, equipamentos);
   const resultado = simular(entrada);
   const { contaUsada, contaIgnorada } = tributosDoPedido(pedido, referencias);
   const origem = origemDasPremissas(pedido, contaUsada);
@@ -255,11 +284,13 @@ export async function simularEconomia(pedido: PedidoDeSimulacao, agora = new Dat
 
   const formatada = formatarSimulacao(entrada, resultado, {
     local, pedido, tarifa: referencias.tarifa, distribuidora: distribuidora.sigla, versaoParametros: parametros.versao, origem,
-    fatorDoTelhado: fatorDoTelhado(pedido.telhado), parcelaEstimada: estimarParcela(entrada.investimento, pedido.pagamentoPreferido, await listarFormasDePagamento(true)),
+    fatorDoTelhado: fatorDoTelhado(pedido.telhado),
+    fioBPublicado: fioBPublicado(referencias, hoje), bandeiras: referencias.bandeiras,
   });
   const codigo = await inserirSimulacao({
     cep: pedido.cep, codigo_ibge: local.codigoIbge, tarifa_id: referencias.tarifa.id, irradiacao_id: referencias.irradiacao.id,
-    versao_parametros: parametros.versao, entrada: { pedido: { ...pedido, distribuidora }, motor: entrada }, resultado: formatada,
+    versao_parametros: parametros.versao, entrada: { pedido: { ...pedido, distribuidora }, motor: entrada },
+    resultado: { ...formatada, composicaoDoInvestimento: comoComposicaoGravada(composicao, referencias.configuracao.margem, entrada.investimento) },
   });
-  return { codigo, ...formatada };
+  return { codigo, ...resumoParaOCliente(formatada) };
 }

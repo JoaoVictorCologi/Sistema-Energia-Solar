@@ -1,20 +1,24 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { DadosDoTitular } from '../../components/admin/DadosDoTitular.tsx';
 import { GerarProposta } from '../../components/admin/GerarProposta.tsx';
 import { Cartao, classeDaLinha, classeDoBotaoSecundario, classeDoCabecalho, EstadoDaCarga, SeloDeStatus, Tabela, Titulo } from '../../components/admin/Pecas.tsx';
 import { RespostasDoCliente } from '../../components/admin/RespostasDoCliente.tsx';
 import { NOMES_DA_LIGACAO } from '../../components/simulador/BlocosDoResultado.tsx';
 import { NOMES_DO_CONTATO, NOMES_DO_HORARIO } from '../../dados/perguntasDoSimulador.ts';
+import { useAuth } from '../../contexts/AuthContext.tsx';
 import { useCarregar } from '../../hooks/useCarregar.ts';
 import { useTituloDaPagina } from '../../hooks/useTituloDaPagina.ts';
 import { buscarCliente, type DetalheDoCliente as Detalhe, type SimulacaoDoCliente } from '../../services/api.ts';
 import { formatarData, formatarDataEHora, formatarDiaDoInstante, formatarNumero, formatarReais } from '../../utils/formatar.ts';
+import { temAcesso } from '../../utils/papeis.ts';
 
 // Reúne o necessário para orçar: contato, endereço, respostas de cada simulação e orçamentos.
 export function DetalheDoCliente() {
   const id = Number(useParams().id);
   const { dados, erro, carregando, recarregar } = useCarregar(() => buscarCliente(id), String(id));
   useTituloDaPagina(`${dados?.cliente.nome ?? 'Cliente'} — Solar Gestão`);
+  const { usuario } = useAuth();
 
   return (
     <>
@@ -27,6 +31,9 @@ export function DetalheDoCliente() {
             <Contato cliente={dados.cliente} />
             <Simulacoes simulacoes={dados.simulacoes} />
             <Propostas propostas={dados.propostas} />
+            {temAcesso(usuario?.papel, 'gestao') && (
+              <DadosDoTitular id={id} nome={dados.cliente.nome} simulacoes={dados.simulacoes.length} orcamentos={dados.propostas.length} />
+            )}
           </div>
         </>
       )}
@@ -75,7 +82,10 @@ function Simulacao({ simulacao }: { simulacao: SimulacaoDoCliente }) {
             simulada em {formatarDiaDoInstante(simulacao.criadaEm)}
           </p>
         </div>
-        {!gerando && <button type="button" onClick={() => setGerando(true)} className={classeDoBotaoSecundario}>Criar orçamento</button>}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <Link to={`/admin/simulacoes/${simulacao.codigo}`} className="site-link">Ver o cálculo completo</Link>
+          {!gerando && <button type="button" onClick={() => setGerando(true)} className={classeDoBotaoSecundario}>Criar orçamento</button>}
+        </div>
       </div>
       <h4 className="mt-4 text-sm font-semibold text-brand-ink">Respostas do cliente</h4>
       <RespostasDoCliente respostas={simulacao.respostas} />

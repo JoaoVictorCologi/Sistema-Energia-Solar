@@ -10,9 +10,10 @@ export interface Indicadores {
   paybackDescontadoAnos: Decimal | null;
 }
 
-// Bisseção entre −99% e 100% ao ano, até a diferença ficar abaixo de 1e-10.
+// Bisseção entre −99% e 1.000% ao ano, até a diferença ficar abaixo de 1e-10. O teto alto cobre retorno em menos
+// de um ano (um desconto grande no orçamento, por exemplo), que a 100% ao ano ficaria sem TIR.
 const TIR_MINIMA = new Decimal('-0.99');
-const TIR_MAXIMA = new Decimal('1');
+const TIR_MAXIMA = new Decimal('10');
 const PRECISAO_DA_TIR = new Decimal('1e-10');
 
 // (1 + taxa)^ano acumulado por multiplicação: a bisseção da TIR chama isto dezenas de vezes.

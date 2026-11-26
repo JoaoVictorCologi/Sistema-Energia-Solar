@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext.tsx';
 import { empresa } from '../../dados/empresa.ts';
 import { menuAdminDosModulos, ordenarMenu, type ItemDeMenu } from '../../modulos/index.ts';
 import { ROTULOS_DO_PAPEL, temAcesso, type NivelDeAcesso } from '../../utils/papeis.ts';
+import { LinkParaSecao } from '../../components/LinkParaSecao.tsx';
 
 // Itens do núcleo, filtrados pelo papel de quem está logado. Os itens dos módulos entram depois deles.
 const menuDoNucleo: (ItemDeMenu & { nivel: NivelDeAcesso })[] = [
@@ -12,10 +13,14 @@ const menuDoNucleo: (ItemDeMenu & { nivel: NivelDeAcesso })[] = [
   { rotulo: 'Clientes', caminho: '/admin/clientes', nivel: 'equipe' },
   { rotulo: 'Simulações', caminho: '/admin/simulacoes', nivel: 'equipe' },
   { rotulo: 'Orçamentos', caminho: '/admin/propostas', nivel: 'equipe' },
-  { rotulo: 'Equipamentos', caminho: '/admin/equipamentos', nivel: 'gestao' },
+  { rotulo: 'Produtos', caminho: '/admin/produtos', nivel: 'gestao' },
+  { rotulo: 'Kits', caminho: '/admin/kits', nivel: 'gestao' },
+  { rotulo: 'Mercadológico', caminho: '/admin/mercadologico', nivel: 'gestao' },
   { rotulo: 'Configurações', caminho: '/admin/configuracoes', nivel: 'gestao' },
   { rotulo: 'Usuários', caminho: '/admin/usuarios', nivel: 'gestao' },
   { rotulo: 'Importações', caminho: '/admin/importacoes', nivel: 'admin' },
+  // Depois dos módulos, no fim do menu, como as opções de conta costumam ficar.
+  { rotulo: 'Minha conta', caminho: '/admin/minha-conta', nivel: 'equipe', ordem: 2000 },
 ];
 
 export function LayoutAdmin() {
@@ -31,9 +36,9 @@ export function LayoutAdmin() {
 
   return (
     <div className="flex min-h-svh flex-col bg-brand-soft print:bg-white">
-      <a href="#conteudo" className="sr-only fixed top-2 left-2 z-[100] rounded-md bg-white px-4 py-3 text-brand-blue focus:not-sr-only">
+      <LinkParaSecao alvo="conteudo" className="sr-only fixed top-2 left-2 z-[100] rounded-md bg-white px-4 py-3 text-brand-blue focus:not-sr-only">
         Pular para o conteúdo
-      </a>
+      </LinkParaSecao>
       {/* Na impressão do orçamento, cabeçalho e menu saem, e fica apenas o documento. */}
       <header className="bg-brand-deep text-white print:hidden">
         <div className="site-shell flex flex-wrap items-center justify-between gap-x-8 gap-y-2 py-2">

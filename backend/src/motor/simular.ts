@@ -93,6 +93,44 @@ function criarTabelaDePrecos(entrada: EntradaSimulacao): (ano: number, anoCivil:
   };
 }
 
+// A regra antiga vale até 31/12/2045 (Lei 14.300, art. 26); depois, a unidade paga o Fio B como as demais.
+const ULTIMO_ANO_DA_GD_I = 2045;
+
+// O mês da simulação no calendário: o ano da simulação define o reajuste, e o ano civil, o percentual de Fio B.
+function calendarioDoMes(entrada: EntradaSimulacao, indice: number) {
+  const mesesDesdeJaneiro = entrada.inicio.mes - 1 + indice;
+  return { ano: Math.floor(indice / 12) + 1, anoCivil: entrada.inicio.ano + Math.floor(mesesDesdeJaneiro / 12), mes: (mesesDesdeJaneiro % 12) + 1 };
+}
+
+function regimeDoMes(entrada: EntradaSimulacao, anoCivil: number): RegimeGd {
+  return entrada.regime === 'GD_I' && anoCivil > ULTIMO_ANO_DA_GD_I ? 'GD_II' : entrada.regime;
+}
+
+// Fio B cobrado ÷ tarifa cheia, na média dos 12 primeiros meses: o primeiro ano pode cruzar dois anos civis, e a
+// média evita um salto no dimensionamento entre 31/12 e 01/01. Sai da mesma tabela de preços da fatura.
+function fracaoMediaDoFioB(entrada: EntradaSimulacao): Fracao {
+  const precosDoAno = criarTabelaDePrecos(entrada);
+  const fracoes = Array.from({ length: 12 }, (_, indice) => {
+    const { ano, anoCivil } = calendarioDoMes(entrada, indice);
+    if (regimeDoMes(entrada, anoCivil) === 'GD_I') return new Decimal(0);
+    const { tarifaCheia, cobrancaFioB } = precosDoAno(ano, anoCivil);
+    return cobrancaFioB.div(tarifaCheia);
+  });
+  return fracao(Decimal.sum(...fracoes).div(12));
+}
+
+// Dimensiona com as premissas da simulação. Quem só precisa do tamanho do sistema (o kit do simulador e o do
+// orçamento) usa esta mesma função, para o número de módulos nunca divergir do que a simulação calcula.
+export function dimensionarSimulacao(entrada: EntradaSimulacao): Dimensionamento {
+  const { premissas } = entrada;
+  return dimensionar({
+    consumoMensal: entrada.consumoMensal, hspMensal: entrada.hspMensal, performanceRatio: premissas.performanceRatio,
+    coberturaAlvo: premissas.coberturaAlvo, potenciaModuloW: entrada.modulo.potenciaW, inversoresKw: entrada.inversoresKw,
+    consumoMinimo: premissas.consumoMinimo, simultaneidade: premissas.simultaneidade, fracaoDoFioB: fracaoMediaDoFioB(entrada),
+    numeroMaximoDeModulos: premissas.numeroMaximoDeModulos, numeroFixoDeModulos: premissas.numeroFixoDeModulos,
+  });
+}
+
 // O ano da simulação conta a partir da conexão e define o reajuste; o ano civil define o percentual de Fio B e os dias do mês.
 function simularMeses(entrada: EntradaSimulacao, dimensionamento: Dimensionamento): MesSimulado[] {
   const { premissas } = entrada;
@@ -101,10 +139,7 @@ function simularMeses(entrada: EntradaSimulacao, dimensionamento: Dimensionament
   let creditos: LoteDeCredito[] = [];
 
   for (let indice = 0; indice < premissas.horizonteAnos * 12; indice++) {
-    const ano = Math.floor(indice / 12) + 1;
-    const mesesDesdeJaneiro = entrada.inicio.mes - 1 + indice;
-    const anoCivil = entrada.inicio.ano + Math.floor(mesesDesdeJaneiro / 12);
-    const mes = (mesesDesdeJaneiro % 12) + 1;
+    const { ano, anoCivil, mes } = calendarioDoMes(entrada, indice);
     const consumo = entrada.consumoMensal[mes - 1];
     const geracao = geracaoMensal(dimensionamento.kwpInstalado, entrada.hspMensal[mes - 1], diasDoMes(anoCivil, mes),
       premissas.performanceRatio, entrada.modulo.degradacaoAnual, ano);
@@ -112,7 +147,8 @@ function simularMeses(entrada: EntradaSimulacao, dimensionamento: Dimensionament
     const faturado = faturarMes({
       mes: indice, consumo, geracao, simultaneidade: premissas.simultaneidade, consumoMinimo: premissas.consumoMinimo,
       ...precosDoAno(ano, anoCivil),
-      regime: entrada.regime, validadeDosCreditosMeses: premissas.validadeDosCreditosMeses,
+      regime: regimeDoMes(entrada, anoCivil),
+      validadeDosCreditosMeses: premissas.validadeDosCreditosMeses,
     }, creditos);
     creditos = faturado.creditos;
     meses.push({ ano, anoCivil, mes, consumo, ...faturado.resultado });
@@ -144,24 +180,21 @@ function resumirAnos(meses: MesSimulado[], entrada: EntradaSimulacao): AnoSimula
 
 function alertasDaSimulacao(entrada: EntradaSimulacao, meses: MesSimulado[], indicadores: Indicadores): Alerta[] {
   const alertas: Alerta[] = [];
-  if (Decimal.sum(...entrada.consumoMensal).div(12).lt(entrada.premissas.consumoMinimo)) {
-    alertas.push({ codigo: 'CONSUMO_ABAIXO_DO_MINIMO', mensagem: 'O consumo médio está abaixo do mínimo da ligação: a conta já é a mínima e o sistema dificilmente compensa.' });
+  if (Decimal.sum(...entrada.consumoMensal).div(12).lte(entrada.premissas.consumoMinimo)) {
+    alertas.push({ codigo: 'CONSUMO_ABAIXO_DO_MINIMO', mensagem: 'O consumo médio não passa do mínimo da ligação: a conta já é a mínima e o sistema dificilmente compensa.' });
   }
   const vencidos = Decimal.sum(...meses.map((mes) => mes.creditosVencidos));
   if (vencidos.gt(Decimal.sum(...meses.map((mes) => mes.geracao)).times(LIMITE_DE_CREDITOS_VENCIDOS))) {
     alertas.push({ codigo: 'CREDITOS_VENCIDOS', mensagem: 'Parte dos créditos vence sem uso: o sistema gera mais do que a casa consome.' });
   }
-  if (indicadores.tir === null) alertas.push({ codigo: 'TIR_NAO_CALCULAVEL', mensagem: 'O investimento não se paga no horizonte simulado.' });
+  // "Não se paga" é o acumulado nunca ficar positivo: a TIR pode faltar por outros motivos, com o retorno garantido.
+  if (indicadores.paybackSimplesAnos === null) alertas.push({ codigo: 'TIR_NAO_CALCULAVEL', mensagem: 'O investimento não se paga no horizonte simulado.' });
   return alertas;
 }
 
 export function simular(entrada: EntradaSimulacao): ResultadoSimulacao {
   const { premissas } = entrada;
-  const dimensionamento = dimensionar({
-    consumoMensal: entrada.consumoMensal, hspMensal: entrada.hspMensal, performanceRatio: premissas.performanceRatio,
-    coberturaAlvo: premissas.coberturaAlvo, potenciaModuloW: entrada.modulo.potenciaW, inversoresKw: entrada.inversoresKw,
-    numeroMaximoDeModulos: premissas.numeroMaximoDeModulos, numeroFixoDeModulos: premissas.numeroFixoDeModulos,
-  });
+  const dimensionamento = dimensionarSimulacao(entrada);
   const serieMensal = simularMeses(entrada, dimensionamento);
   const resumoAnual = resumirAnos(serieMensal, entrada);
   const indicadores = calcularIndicadores([reais(entrada.investimento.neg()), ...resumoAnual.map((ano) => ano.fluxoDeCaixa)], premissas.taxaDesconto);

@@ -42,6 +42,7 @@ O `render.yaml` na raiz do repositório descreve o banco (PostgreSQL 18, `solar_
    npm run importar -- aneel-distribuidoras
    npm run importar -- aneel-tarifas
    npm run importar -- bcb-indicadores
+   npm run importar -- aneel-bandeiras
    npm run criar-admin
    ```
 
@@ -52,7 +53,7 @@ O `render.yaml` na raiz do repositório descreve o banco (PostgreSQL 18, `solar_
 **Limites do plano gratuito:**
 
 - O serviço dorme depois de 15 minutos sem acesso, e a primeira requisição leva cerca de 1 minuto.
-- Dormindo, o agendador não roda: use a rota de importação ou `npm run importar` antes de depender dos dados.
+- Dormindo, o agendador não roda. Ao acordar, o servidor roda as importações que passaram do intervalo da agenda ([como funciona](integracoes-e-importacoes.md#importações-agendadas)). Para ter o dado na hora, use a rota de importação ou `npm run importar`.
 - O banco gratuito tem prazo de validade: confira a data no painel e faça o backup antes.
 
 ## Backup

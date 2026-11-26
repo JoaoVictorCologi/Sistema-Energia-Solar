@@ -17,6 +17,13 @@ export function formatarReaisCurto(valor: number): string {
   return reaisCurto.format(valor);
 }
 
+const tarifa = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+// Valor por kWh: fica em frações de centavo, que duas casas apagariam.
+export function formatarTarifa(valor: number): string {
+  return tarifa.format(valor);
+}
+
 export function formatarNumero(valor: number, casas = 0): string {
   return valor.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 }

@@ -3,25 +3,36 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { criarApp } from '../app.ts';
 import { buscarCodigoIbgeDoCep } from '../repositories/cepRepository.ts';
-import { buscarConfiguracaoComercial, listarFormasDePagamento } from '../repositories/configuracoesRepository.ts';
+import { buscarConfiguracaoComercial } from '../repositories/configuracoesRepository.ts';
 import { listarDistribuidorasDoMunicipio } from '../repositories/distribuidorasRepository.ts';
+import { listarUltimasBandeiras } from '../repositories/bandeirasRepository.ts';
+import { buscarKitPadrao, listarItensDoKit } from '../repositories/kitsRepository.ts';
 import { buscarUltimoIndicador } from '../repositories/indicadoresRepository.ts';
 import { buscarIrradiacaoDoMunicipio } from '../repositories/irradiacaoRepository.ts';
 import { buscarMunicipio } from '../repositories/municipiosRepository.ts';
 import { inserirSimulacao } from '../repositories/simulacoesRepository.ts';
+import type { SimulacaoFormatada } from '../services/simulacaoFormato.ts';
 import { buscarTarifaVigente, listarCnpjsComTarifaDesde } from '../repositories/tarifasRepository.ts';
 import {
-  aliquotaDaConta, coberturaDoPedido, consumoDoPedido, estimarParcela, fatorDoTelhado, modulosNaArea, regimeDoPedido, simultaneidadeDoPedido,
+  aliquotaDaConta, consumoDoPedido, deJaneiroADezembro, fatorDoTelhado, modulosNaArea, simultaneidadeDoPedido,
 } from '../services/refinamento.ts';
-import { AVISTA, CARTAO, CONFIGURACAO_INICIAL, FINANCIAMENTO } from './apoio/comercialDeTeste.ts';
+import { CONFIGURACAO_INICIAL } from './apoio/comercialDeTeste.ts';
+import { hojeEmSaoPaulo } from '../utils/datas.ts';
+import { bandeirasAte, mesesVerdes } from './apoio/bandeirasDeTeste.ts';
+import { ITENS_DO_KIT_DE_TESTE, KIT_PADRAO_DE_TESTE } from './apoio/kitDeTeste.ts';
+
+// O histórico vale para o mês atual ou um dos 12 anteriores, no horário de São Paulo.
+const MES_ATUAL = hojeEmSaoPaulo(new Date()).slice(0, 7);
 
 vi.mock('../repositories/cepRepository.ts', () => ({ buscarCodigoIbgeDoCep: vi.fn(), salvarCepNoCache: vi.fn() }));
-vi.mock('../repositories/configuracoesRepository.ts', () => ({ buscarConfiguracaoComercial: vi.fn(), listarFormasDePagamento: vi.fn() }));
+vi.mock('../repositories/configuracoesRepository.ts', () => ({ buscarConfiguracaoComercial: vi.fn() }));
 vi.mock('../repositories/municipiosRepository.ts', () => ({ buscarMunicipio: vi.fn() }));
 vi.mock('../repositories/distribuidorasRepository.ts', () => ({ listarDistribuidorasDoMunicipio: vi.fn(), listarDistribuidorasDaUf: vi.fn() }));
 vi.mock('../repositories/tarifasRepository.ts', () => ({ buscarTarifaVigente: vi.fn(), buscarUltimaTarifaComFioB: vi.fn(), listarCnpjsComTarifaDesde: vi.fn() }));
 vi.mock('../repositories/irradiacaoRepository.ts', () => ({ buscarIrradiacaoDoMunicipio: vi.fn() }));
 vi.mock('../repositories/indicadoresRepository.ts', () => ({ buscarUltimoIndicador: vi.fn() }));
+vi.mock('../repositories/bandeirasRepository.ts', () => ({ listarUltimasBandeiras: vi.fn() }));
+vi.mock('../repositories/kitsRepository.ts', () => ({ buscarKitPadrao: vi.fn(), listarItensDoKit: vi.fn() }));
 vi.mock('../repositories/simulacoesRepository.ts', () => ({ inserirSimulacao: vi.fn() }));
 
 // Mococa-SP no Atlas, tarifa B1 da CPFL Santa Cruz: a tarifa com impostos dá R$ 1,062196/kWh.
@@ -43,17 +54,20 @@ beforeEach(() => {
   vi.mocked(buscarTarifaVigente).mockResolvedValue(TARIFA_B1);
   vi.mocked(buscarIrradiacaoDoMunicipio).mockResolvedValue({ id: 7, hspAnual: new Decimal('5.283'), hspMensal: HSP_MOCOCA.map((hsp) => new Decimal(hsp)) });
   vi.mocked(buscarUltimoIndicador).mockImplementation(async (serie) => ({ data: '2026-09-01', valor: new Decimal(serie === 432 ? '13.75' : '4.58') }));
+  vi.mocked(listarUltimasBandeiras).mockImplementation(mesesVerdes);
+  vi.mocked(buscarKitPadrao).mockResolvedValue(KIT_PADRAO_DE_TESTE);
+  vi.mocked(listarItensDoKit).mockResolvedValue(ITENS_DO_KIT_DE_TESTE);
   vi.mocked(inserirSimulacao).mockResolvedValue('a1f811c5-cd03-45d1-b9aa-f107b9eefb47');
   vi.mocked(buscarConfiguracaoComercial).mockResolvedValue(CONFIGURACAO_INICIAL);
-  vi.mocked(listarFormasDePagamento).mockResolvedValue([]);
 });
 afterEach(() => vi.unstubAllGlobals());
 
 const enviar = (corpo: object) => request(criarApp()).post('/api/simulacoes').send(corpo);
+// O resultado completo, gravado para a área restrita: é nele que as premissas e os alertas técnicos ficam.
 const simular = async (extra: object = {}) => {
   const resposta = await enviar({ ...PEDIDO, ...extra });
   expect(resposta.status).toBe(201);
-  return resposta.body.simulacao;
+  return vi.mocked(inserirSimulacao).mock.calls.at(-1)![0].resultado as SimulacaoFormatada;
 };
 const codigosDosAlertas = (simulacao: { alertas: { codigo: string }[] }) => simulacao.alertas.map((alerta) => alerta.codigo);
 const semCodigo = ({ codigo: _codigo, ...simulacao }: Record<string, unknown>) => simulacao;
@@ -66,7 +80,7 @@ describe('sem responder nada', () => {
     expect(simulacao.investimentoEstimado.valor).toBe(13200);
     expect(simulacao.premissas).toMatchObject({ simultaneidade: 0.3, performanceRatio: 0.78, tarifaComImpostos: 1.062196, regime: 'GD_II', telhado: { fator: 1 } });
     expect(simulacao.premissas.origem).toEqual({ performanceRatio: 'estimado', simultaneidade: 'estimado', tributos: 'estimado', telhado: 'estimado', consumoMensal: 'estimado' });
-    expect(simulacao.parcelaEstimada).toBeNull();
+    expect(simulacao).not.toHaveProperty('parcelaEstimada');
   });
 
   it('respostas vazias não mudam o cálculo', async () => {
@@ -79,9 +93,14 @@ describe('entradas inválidas', () => {
     ['conta com valor zero', { conta: { valorReais: 0, consumoKwh: 300 } }, 'conta.valorReais'],
     ['conta sem consumo', { conta: { valorReais: 300 } }, 'conta.consumoKwh'],
     ['iluminação maior que a conta', { conta: { valorReais: 100, consumoKwh: 100, iluminacaoPublicaReais: 150 } }, 'conta.iluminacaoPublicaReais'],
-    ['histórico de 11 meses', { consumoMensalKwh: Array(11).fill(400) }, 'consumoMensalKwh'],
-    ['mês acima do limite', { consumoMensalKwh: [...Array(11).fill(400), 50_000] }, 'consumoMensalKwh.11'],
-    ['histórico zerado', { consumoMensalKwh: Array(12).fill(0) }, 'consumoMensalKwh'],
+    ['histórico de 11 meses', { historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: Array(11).fill(400) } }, 'historicoDeConsumo.kwh'],
+    ['mês acima do limite', { historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: [...Array(11).fill(400), 50_000] } }, 'historicoDeConsumo.kwh.11'],
+    ['histórico zerado', { historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: Array(12).fill(0) } }, 'historicoDeConsumo.kwh'],
+    ['histórico sem o mês', { historicoDeConsumo: { kwh: Array(12).fill(400) } }, 'historicoDeConsumo.mesMaisRecente'],
+    ['mês em formato errado', { historicoDeConsumo: { mesMaisRecente: '11/2026', kwh: Array(12).fill(400) } }, 'historicoDeConsumo.mesMaisRecente'],
+    ['mês no futuro', { historicoDeConsumo: { mesMaisRecente: '2999-01', kwh: Array(12).fill(400) } }, 'historicoDeConsumo.mesMaisRecente'],
+    ['mês de mais de um ano atrás', { historicoDeConsumo: { mesMaisRecente: '2020-01', kwh: Array(12).fill(400) } }, 'historicoDeConsumo.mesMaisRecente'],
+    ['histórico de janeiro a dezembro, no formato antigo', { consumoMensalKwh: Array(12).fill(400) }, 'consumoMensalKwh'],
     ['perfil desconhecido', { perfilDeConsumo: 'madrugada' }, 'perfilDeConsumo'],
     ['orientação desconhecida', { telhado: { orientacao: 'cima' } }, 'telhado.orientacao'],
     ['horas de sol desconhecidas', { telhado: { horasDeSol: 'muitas' } }, 'telhado.horasDeSol'],
@@ -89,6 +108,8 @@ describe('entradas inválidas', () => {
     ['irradiação enviada pelo cliente', { telhado: { hsp: 6 } }, 'hsp'],
     ['protocolo em data inválida', { solarExistente: { protocoloEm: '07/01/2023' } }, 'solarExistente.protocoloEm'],
     ['protocolo no futuro', { solarExistente: { protocoloEm: '2999-01-01' } }, 'solarExistente.protocoloEm'],
+    ['mês da conta no futuro', { conta: { valorReais: 300, consumoKwh: 300, mesReferencia: '2999-01' } }, 'conta.mesReferencia'],
+    ['mês da conta fora do formato', { conta: { valorReais: 300, consumoKwh: 300, mesReferencia: '01/2026' } }, 'conta.mesReferencia'],
     ['aumento negativo', { aumentoPrevistoKwh: -10 }, 'aumentoPrevistoKwh'],
     ['pagamento desconhecido', { pagamentoPreferido: 'fiado' }, 'pagamentoPreferido'],
     ['PR enviado no body', { performanceRatio: 0.9 }, 'performanceRatio'],
@@ -118,6 +139,53 @@ describe('conta de luz', () => {
     expect(codigosDosAlertas(simulacao)).not.toContain('CONTA_FORA_DO_ESPERADO');
   });
 
+  it('conta isenta de ICMS é aceita, com ICMS zero e nunca negativo', async () => {
+    // TE + TUSD = R$ 0,81258; com só 4% de tributos na conta, R$ 0,84644/kWh, ou R$ 253,93 em 300 kWh.
+    // 4% fica abaixo da média de PIS e COFINS (5,5%): o ICMS vira zero, e não −1,5%.
+    const simulacao = await simular({ conta: { valorReais: 253.93, consumoKwh: 300 } });
+
+    expect(simulacao.premissas.origem.tributos).toBe('informado');
+    expect(simulacao.premissas.tributos.icms).toBe(0);
+    expect(codigosDosAlertas(simulacao)).not.toContain('CONTA_FORA_DO_ESPERADO');
+  });
+
+  it('sem o mês da conta, a bandeira dela é a média: a tarifa efetiva continua reproduzida', async () => {
+    vi.mocked(listarUltimasBandeiras).mockImplementation(async (ateMes) => bandeirasAte(ateMes, ['amarela', ...Array(11).fill('verde')]));
+
+    const simulacao = await simular({ conta: { valorReais: 340, consumoKwh: 300, iluminacaoPublicaReais: 20 } });
+
+    expect(simulacao.premissas.tarifaComImpostos).toBeCloseTo(320 / 300, 6);
+  });
+
+  it('conta de um mês com bandeira amarela: a bandeira sai antes da alíquota, e a projeção usa a média de 12 meses', async () => {
+    // O mês da conta é o único com amarela nos 12 meses: média de R$ 0,01885 ÷ 12 = R$ 0,001571/kWh.
+    vi.mocked(listarUltimasBandeiras).mockImplementation(async (ateMes) => bandeirasAte(ateMes, ['amarela', ...Array(11).fill('verde')]));
+
+    const simulacao = await simular({
+      conta: { valorReais: 340, consumoKwh: 300, iluminacaoPublicaReais: 20 }, historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: Array(12).fill(300) },
+    });
+
+    // A alíquota sai de TE + TUSD + amarela; a tarifa projetada troca a amarela pela média.
+    const tarifaEfetiva = new Decimal(320).div(300);
+    const esperada = tarifaEfetiva.times(new Decimal('0.81258').plus('0.001571')).div(new Decimal('0.81258').plus('0.01885'));
+    expect(simulacao.premissas.tarifaSemImpostos.adicionalBandeira).toBe(0.001571);
+    expect(simulacao.premissas.tarifaComImpostos).toBeCloseTo(esperada.toNumber(), 6);
+    expect(simulacao.premissas.origem.tributos).toBe('informado');
+  });
+
+  it('o mês informado na própria conta tira a bandeira dela, mesmo sem o histórico de consumo', async () => {
+    vi.mocked(listarUltimasBandeiras).mockImplementation(async (ateMes) => bandeirasAte(ateMes, ['amarela', ...Array(11).fill('verde')]));
+
+    const comMes = await simular({ conta: { valorReais: 340, consumoKwh: 300, iluminacaoPublicaReais: 20, mesReferencia: MES_ATUAL } });
+    const comHistorico = await simular({
+      conta: { valorReais: 340, consumoKwh: 300, iluminacaoPublicaReais: 20 }, historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: Array(12).fill(300) },
+    });
+
+    // A mesma conta, com o mesmo mês: a amarela sai antes dos tributos nos dois caminhos.
+    expect(comMes.premissas.tributos.icms).toBe(comHistorico.premissas.tributos.icms);
+    expect(comMes.premissas.tarifaComImpostos).toBe(comHistorico.premissas.tarifaComImpostos);
+  });
+
   it.each([
     ['muito acima da tarifa', { valorReais: 900, consumoKwh: 300 }],
     ['muito abaixo da tarifa', { valorReais: 60, consumoKwh: 300 }],
@@ -134,21 +202,35 @@ describe('conta de luz', () => {
 describe('consumo', () => {
   it('12 meses iguais dão o mesmo resultado da média', async () => {
     const pelaMedia = await simular();
-    const peloHistorico = await enviar({ cep: PEDIDO.cep, tipoLigacao: PEDIDO.tipoLigacao, consumoMensalKwh: Array(12).fill(400) });
+    const peloHistorico = await simular({ historicoDeConsumo: { mesMaisRecente: MES_ATUAL, kwh: Array(12).fill(400) } });
 
-    expect(peloHistorico.body.simulacao.dimensionamento).toEqual(pelaMedia.dimensionamento);
-    expect(peloHistorico.body.simulacao.indicadores).toEqual(pelaMedia.indicadores);
-    expect(peloHistorico.body.simulacao.premissas.origem.consumoMensal).toBe('informado');
+    expect(peloHistorico.dimensionamento).toEqual(pelaMedia.dimensionamento);
+    expect(peloHistorico.indicadores).toEqual(pelaMedia.indicadores);
+    expect(peloHistorico.premissas.origem.consumoMensal).toBe('informado');
   });
 
-  it('o histórico segue o mês a mês e a média vem dele', async () => {
-    const meses = [600, 600, 500, 400, 300, 300, 300, 300, 400, 400, 500, 600];
+  it('o histórico na ordem da conta vira o consumo de cada mês do calendário, e a média vem dele', async () => {
+    const kwh = [600, 600, 500, 400, 300, 300, 300, 300, 400, 400, 500, 610];
+    const historicoDeConsumo = { mesMaisRecente: MES_ATUAL, kwh };
 
-    const { body: { simulacao } } = await enviar({ cep: PEDIDO.cep, tipoLigacao: PEDIDO.tipoLigacao, consumoMensalKwh: meses });
+    const { body: { simulacao } } = await enviar({ cep: PEDIDO.cep, tipoLigacao: PEDIDO.tipoLigacao, historicoDeConsumo });
 
-    // Soma de 5.200 kWh ÷ 12; a tela recebe com uma casa.
-    expect(simulacao.pedido.consumoMedioKwh).toBe(433.3);
-    expect(simulacao.primeiroAno.map((mes: { mes: number; consumoKwh: number }) => mes.consumoKwh)).toEqual(simulacao.primeiroAno.map((mes: { mes: number }) => meses[mes.mes - 1]));
+    // Soma de 5.210 kWh ÷ 12; a tela recebe com uma casa.
+    expect(simulacao.pedido.consumoMedioKwh).toBe(434.2);
+    const recuo = (mes: number) => (((Number(MES_ATUAL.slice(5, 7)) - mes) % 12) + 12) % 12;
+    expect(simulacao.primeiroAno.map((mes: { mes: number; consumoKwh: number }) => mes.consumoKwh)).toEqual(simulacao.primeiroAno.map((mes: { mes: number }) => kwh[recuo(mes.mes)]));
+    const { entrada } = vi.mocked(inserirSimulacao).mock.calls[0][0] as { entrada: { pedido: { historicoDeConsumo: { mesMaisRecente: string; kwh: unknown[] } } } };
+    expect(entrada.pedido.historicoDeConsumo.mesMaisRecente).toBe(MES_ATUAL);
+    expect(entrada.pedido.historicoDeConsumo.kwh.map(String)).toEqual(kwh.map(String));
+  });
+
+  it('converte a ordem da conta para janeiro a dezembro, passando pela virada do ano', () => {
+    const kwh = [301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312].map((valor) => new Decimal(valor));
+
+    const porMes = deJaneiroADezembro({ mesMaisRecente: '2026-03', kwh }).map(Number);
+
+    // Março é o mais recente (301); fevereiro, 302; janeiro, 303; dezembro do ano anterior, 304; e abril, o mais antigo, 312.
+    expect(porMes).toEqual([303, 302, 301, 312, 311, 310, 309, 308, 307, 306, 305, 304]);
   });
 
   it('quem consome mais de dia economiza mais que quem consome à noite', async () => {
@@ -161,29 +243,42 @@ describe('consumo', () => {
     expect(dia.premissas.origem.simultaneidade).toBe('informado');
   });
 
-  it('com o perfil informado, o aviso de calibração fala só do aproveitamento', async () => {
+  it('com o perfil informado, o aviso não lista mais o horário de consumo', async () => {
     const simulacao = await simular({ perfilDeConsumo: 'dia' });
 
     expect(simulacao.alertas).toContainEqual({
-      codigo: 'PREMISSAS_NAO_CALIBRADAS', mensagem: 'Aproveitamento do sistema é um valor típico, ainda não calibrado com contas reais: o resultado é uma estimativa.',
+      codigo: 'PREMISSAS_ESTIMADAS',
+      mensagem: 'Estimativa com valores típicos para os impostos da conta de luz, o consumo de cada mês e o telhado; com esses dados, o resultado fica mais preciso.',
     });
   });
 
-  it('aumento pequeno soma ao consumo e aumenta o sistema, sem aviso', async () => {
+  it('aumento soma ao consumo, aumenta o sistema e avisa com o percentual sobre o consumo de hoje', async () => {
     const simulacao = await simular({ aumentoPrevistoKwh: 60 });
 
     expect(simulacao.dimensionamento.numeroModulos).toBe(7);
     expect(simulacao.primeiroAno[0].consumoKwh).toBe(460);
-    expect(codigosDosAlertas(simulacao)).not.toContain('AMPLIACAO_LIMITADA');
+    const aviso = simulacao.alertas.find(({ codigo }) => codigo === 'AUMENTO_DE_CONSUMO_PREVISTO');
+    expect(aviso?.mensagem).toContain('15% acima do consumo de hoje');
+    expect(aviso?.mensagem).toContain('vence em 60 meses');
   });
 
-  it('aumento grande limita o sistema a 120% do consumo atual e avisa', async () => {
+  it('aumento grande não é limitado: o sistema cobre o consumo futuro inteiro', async () => {
     const simulacao = await simular({ aumentoPrevistoKwh: 400 });
 
-    // Sem o limite, 800 kWh pediriam 12 módulos; com ele, cobre 480 kWh.
-    expect(simulacao.dimensionamento.numeroModulos).toBeLessThan(9);
-    expect(simulacao.coberturaAlcancada).toBeLessThan(0.7);
-    expect(codigosDosAlertas(simulacao)).toContain('AMPLIACAO_LIMITADA');
+    // 800 kWh por mês pedem 12 módulos.
+    expect(simulacao.dimensionamento.numeroModulos).toBe(12);
+    expect(simulacao.coberturaAlcancada).toBeGreaterThanOrEqual(1);
+    expect(codigosDosAlertas(simulacao)).toContain('AUMENTO_DE_CONSUMO_PREVISTO');
+  });
+
+  it('sem aumento previsto, não avisa', async () => {
+    expect(codigosDosAlertas(await simular())).not.toContain('AUMENTO_DE_CONSUMO_PREVISTO');
+  });
+
+  it('o aviso do aumento chega ao visitante', async () => {
+    const resposta = await enviar({ ...PEDIDO, aumentoPrevistoKwh: 60 });
+
+    expect(codigosDosAlertas(resposta.body.simulacao)).toContain('AUMENTO_DE_CONSUMO_PREVISTO');
   });
 });
 
@@ -196,7 +291,7 @@ describe('telhado', () => {
     expect(sul.premissas.hspMedio).toBeLessThan(norte.premissas.hspMedio);
     expect(sul.dimensionamento.numeroModulos).toBeGreaterThan(norte.dimensionamento.numeroModulos);
     expect(sul.investimentoEstimado.valor).toBeGreaterThan(norte.investimentoEstimado.valor);
-    expect(sul.indicadores.paybackSimplesAnos).toBeGreaterThan(norte.indicadores.paybackSimplesAnos);
+    expect(sul.indicadores.paybackSimplesAnos).toBeGreaterThan(norte.indicadores.paybackSimplesAnos!);
     expect(sul.premissas.origem.telhado).toBe('informado');
   });
 
@@ -218,39 +313,28 @@ describe('telhado', () => {
 });
 
 describe('quem já tem solar', () => {
-  it('protocolo até 07/01/2023 fica em GD I, sem Fio B; a partir de 08/01/2023, GD II', async () => {
-    const antes = await simular({ solarExistente: { protocoloEm: '2023-01-07' } });
-    const depois = await simular({ solarExistente: { protocoloEm: '2023-01-08' } });
+  // Lei 14.300, art. 26, § 2º, III: a potência acrescentada hoje sai da regra antiga, mesmo com o sistema antigo em GD I.
+  it('o sistema novo entra na regra atual (GD II), seja qual for o protocolo do antigo, e o aviso explica', async () => {
+    const semSolar = await simular();
+    for (const protocoloEm of ['2022-06-01', '2023-01-07', '2023-01-08']) {
+      const simulacao = await simular({ solarExistente: { protocoloEm } });
 
-    expect(antes.premissas.regime).toBe('GD_I');
-    expect(depois.premissas.regime).toBe('GD_II');
-    expect(antes.indicadores.economiaPrimeiroAno).toBeGreaterThan(depois.indicadores.economiaPrimeiroAno);
+      expect(simulacao.premissas.regime).toBe('GD_II');
+      expect(codigosDosAlertas(simulacao)).toContain('AMPLIACAO_NA_REGRA_ATUAL');
+      expect(simulacao.indicadores.economiaPrimeiroAno).toBe(semSolar.indicadores.economiaPrimeiroAno);
+    }
+    expect(codigosDosAlertas(semSolar)).not.toContain('AMPLIACAO_NA_REGRA_ATUAL');
   });
 });
 
-describe('parcela estimada', () => {
-  it('mostra a forma preferida entre as ativas, pelo investimento estimado', async () => {
-    vi.mocked(listarFormasDePagamento).mockResolvedValue([AVISTA, CARTAO, FINANCIAMENTO]);
+describe('forma de pagamento preferida', () => {
+  it('fica gravada para a equipe e não gera parcela no resultado', async () => {
+    const resposta = await enviar({ ...PEDIDO, pagamentoPreferido: 'financiado' });
 
-    const simulacao = await simular({ pagamentoPreferido: 'avista' });
-
-    expect(listarFormasDePagamento).toHaveBeenCalledWith(true);
-    expect(simulacao.parcelaEstimada).toEqual({ forma: 'À vista', tipo: 'avista', parcelas: 1, entrada: 0, taxaMensal: 0, valorParcela: 12540 });
-  });
-
-  it('sem preferência, usa o financiamento como referência', async () => {
-    vi.mocked(listarFormasDePagamento).mockResolvedValue([AVISTA, FINANCIAMENTO]);
-
-    const { parcelaEstimada } = await simular();
-
-    expect(parcelaEstimada).toMatchObject({ forma: 'Financiamento solar', tipo: 'financiado', parcelas: 120, entrada: 1320, taxaMensal: 0.015 });
-    expect(parcelaEstimada.valorParcela).toBeGreaterThan(0);
-  });
-
-  it('forma preferida desativada: fica sem parcela', async () => {
-    vi.mocked(listarFormasDePagamento).mockResolvedValue([AVISTA]);
-
-    expect((await simular({ pagamentoPreferido: 'financiado' })).parcelaEstimada).toBeNull();
+    const { entrada, resultado } = vi.mocked(inserirSimulacao).mock.calls[0][0] as { entrada: { pedido: Record<string, unknown> }; resultado: object };
+    expect(entrada.pedido.pagamentoPreferido).toBe('financiado');
+    expect(resultado).not.toHaveProperty('parcelaEstimada');
+    expect(resposta.body.simulacao).not.toHaveProperty('parcelaEstimada');
   });
 });
 
@@ -269,6 +353,13 @@ describe('regras do refinamento', () => {
     expect(fatorDoTelhado({ orientacao: 'sul', inclinacao: 'muita', horasDeSol: 'de4a6' }).toString()).toBe(new Decimal('0.72').times('0.95').times('0.80').toString());
   });
 
+  it('telhado plano conta a perda uma vez só, e a orientação não vale para superfície plana', () => {
+    for (const telhado of [{ orientacao: 'plano', inclinacao: 'plano' }, { orientacao: 'plano' }, { inclinacao: 'plano' }, { orientacao: 'sul', inclinacao: 'plano' }, { orientacao: 'plano', inclinacao: 'muita' }] as const) {
+      expect(fatorDoTelhado(telhado).toString()).toBe('0.9');
+    }
+    expect(fatorDoTelhado({ orientacao: 'plano', horasDeSol: 'de4a6' }).toString()).toBe(new Decimal('0.9').times('0.8').toString());
+  });
+
   it('área: 2,8 m² por módulo, arredondando para baixo e com pelo menos um', () => {
     expect(modulosNaArea(undefined)).toBeUndefined();
     expect(modulosNaArea(new Decimal(28))).toBe(10);
@@ -282,33 +373,26 @@ describe('regras do refinamento', () => {
     expect(simultaneidadeDoPedido('B3', 'dia').toString()).toBe('0.55');
   });
 
-  it('regime: sem sistema instalado, GD II', () => {
-    expect(regimeDoPedido(undefined)).toBe('GD_II');
-    expect(regimeDoPedido({ protocoloEm: '2020-05-01' })).toBe('GD_I');
-  });
-
-  it('consumo com aumento soma a cada mês; cobertura cai só quando passa do limite', () => {
+  it('consumo com aumento soma a cada mês', () => {
     const consumo = consumoDoPedido(new Decimal(400), { aumentoPrevistoKwh: new Decimal(50) });
     expect(consumo).toHaveLength(12);
     expect(consumo[0].toNumber()).toBe(450);
-
-    const padrao = new Decimal(1);
-    expect(coberturaDoPedido(padrao, new Decimal(400), {}).toNumber()).toBe(1);
-    expect(coberturaDoPedido(padrao, new Decimal(400), { aumentoPrevistoKwh: new Decimal(50) }).toNumber()).toBe(1);
-    expect(coberturaDoPedido(padrao, new Decimal(400), { aumentoPrevistoKwh: new Decimal(400) }).toNumber()).toBe(0.6);
   });
 
   it('alíquota da conta: 1 − tarifa sem impostos ÷ tarifa efetiva, dentro das faixas', () => {
     const conta = { valorReais: new Decimal(100), consumoKwh: new Decimal(100) };
-    expect(aliquotaDaConta(conta, new Decimal('0.8'), new Decimal(1))?.toNumber()).toBe(0.2);
-    expect(aliquotaDaConta(undefined, new Decimal('0.8'), new Decimal(1))).toBeNull();
-    // Alíquota implícita de 5%: abaixo do mínimo.
-    expect(aliquotaDaConta(conta, new Decimal('0.95'), new Decimal(1))).toBeNull();
+    const minimo = new Decimal(30);
+    expect(aliquotaDaConta(conta, new Decimal('0.8'), new Decimal(1), minimo)?.toNumber()).toBe(0.2);
+    expect(aliquotaDaConta(undefined, new Decimal('0.8'), new Decimal(1), minimo)).toBeNull();
+    // 5%: conta isenta de ICMS, só com PIS e COFINS. Aceita. 2% já é abaixo do mínimo de 3%.
+    expect(aliquotaDaConta(conta, new Decimal('0.95'), new Decimal(1), minimo)?.toNumber()).toBe(0.05);
+    expect(aliquotaDaConta(conta, new Decimal('0.98'), new Decimal(1), minimo)).toBeNull();
   });
 
-  it('parcela de referência: a de menor taxa entre as do tipo', () => {
-    const maisCara = { ...FINANCIAMENTO, id: 9, nome: 'Banco caro', taxaMensal: new Decimal('0.03') };
-
-    expect(estimarParcela(new Decimal(10000), 'financiado', [maisCara, FINANCIAMENTO])?.forma).toBe('Financiamento solar');
+  it('conta abaixo do mínimo da ligação: divide pelo mínimo, que é o que a distribuidora cobra', () => {
+    // R$ 24 por 20 kWh num monofásico (mínimo 30): a tarifa efetiva é R$ 0,80, e não R$ 1,20.
+    const conta = { valorReais: new Decimal(24), consumoKwh: new Decimal(20) };
+    expect(aliquotaDaConta(conta, new Decimal('0.64'), new Decimal('0.8'), new Decimal(30))?.toNumber()).toBe(0.2);
   });
+
 });

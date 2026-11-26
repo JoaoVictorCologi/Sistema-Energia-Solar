@@ -34,7 +34,7 @@ export async function editarUsuario(requisicao: Request, resposta: Response): Pr
 
 export async function trocarSenhaDoUsuario(requisicao: Request, resposta: Response): Promise<void> {
   const { id } = lerEntrada(esquemaId, requisicao.params);
-  await redefinirSenha(id, (requisicao.body as z.infer<typeof esquemaNovaSenha>).senha);
+  await redefinirSenha(usuarioDaSessao(resposta), id, (requisicao.body as z.infer<typeof esquemaNovaSenha>).senha);
   resposta.status(204).end();
 }
 

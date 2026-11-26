@@ -1,10 +1,5 @@
 {
-  "versao": "2026-11-04",
-  "calibracao": {
-    "calibrada": false,
-    "cnpj": "53859112000169",
-    "sigla": "CPFL Santa Cruz"
-  },
+  "versao": "2026-11-25",
   "fioBPercentualPorAno": {
     "2023": "0.15",
     "2024": "0.30",
@@ -44,31 +39,14 @@
   "coberturaAlvo": "1.00",
   "horizonteAnos": 25,
   "validadeDosCreditosMeses": 60,
-  "moduloReferencia": {
-    "potenciaW": "550"
-  },
-  "inversoresReferenciaKw": [
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "8",
-    "10",
-    "12",
-    "15",
-    "20",
-    "25",
-    "30",
-    "50",
-    "75"
-  ],
   "operacaoManutencaoAnual": "0.005",
   "trocaDoInversor": {
-    "ano": 12,
-    "fracaoDoInvestimento": "0.15"
+    "ano": 12
   },
-  "coberturaMaximaSobreConsumoAtual": "1.20",
+  "avisosDoOrcamento": {
+    "geracaoAcimaDoConsumo": "1.20",
+    "geracaoAbaixoDoConsumo": "0.80"
+  },
   "telhado": {
     "areaPorModuloM2": "2.8",
     "horasDeSol": {
@@ -85,8 +63,7 @@
       "oeste": "0.88",
       "sudeste": "0.80",
       "sudoeste": "0.80",
-      "sul": "0.72",
-      "plano": "0.90"
+      "sul": "0.72"
     },
     "inclinacao": {
       "plano": "0.90",
@@ -96,26 +73,23 @@
     }
   },
   "contaDeLuz": {
-    "aliquotaImplicitaMinima": "0.10",
+    "aliquotaImplicitaMinima": "0.03",
     "aliquotaImplicitaMaxima": "0.45",
     "toleranciaDaTarifa": "0.30"
   },
   "fontes": {
-    "calibracao": "PR e simultaneidade são valores típicos até a calibração com contas reais. Com as contas conferidas, mude calibrada para true: o aviso de estimativa passa a aparecer só fora desta distribuidora.",
-    "fioBPercentualPorAno": "Lei 14.300/2022, art. 27. De 2029 em diante depende da valoração da ANEEL: cenário conservador de 100%, aplicado a todos os anos seguintes.",
+    "fioBPercentualPorAno": "Lei 14.300/2022, art. 27. De 2029 em diante vale o art. 17: as componentes da tarifa que não são energia, menos os benefícios da geração, ainda sem cálculo da ANEEL (previsto para 2027). Cenário de referência de 100% do Fio B, o mais usado no mercado, aplicado a todos os anos seguintes: pode sair acima ou abaixo da regra final.",
     "consumoMinimoKwh": "REN ANEEL 1.000/2021 (custo de disponibilidade).",
     "performanceRatio": "Perdas típicas de temperatura, sujeira, cabos e inversor. A calibrar com contas reais.",
     "degradacaoAnualPadrao": "Usada quando o datasheet do módulo não informa (0,5% ao ano).",
     "simultaneidade": "Parte da geração consumida na hora, por subgrupo e pelo horário de uso informado pelo cliente (padrão quando ele não informa). Valores iniciais, a calibrar com contas reais.",
-    "coberturaAlvo": "Fração do consumo anual que o sistema gera (100%).",
+    "coberturaAlvo": "Fração da energia compensável no ano que o sistema gera (100%). Com o mínimo da ligação como piso da fatura, a energia compensável pode ficar abaixo do consumo.",
     "horizonteAnos": "Garantia típica de desempenho dos módulos (25 anos).",
     "validadeDosCreditosMeses": "REN ANEEL 1.000/2021: créditos de energia valem 60 meses.",
-    "moduloReferencia": "Módulo usado na simulação pública, que não depende do catálogo. A calibrar com os preços praticados.",
-    "inversoresReferenciaKw": "Potências CA de inversores comuns no mercado, para escolher o da simulação pública.",
     "operacaoManutencaoAnual": "Sugestão inicial: 0,5% do investimento por ano. A ajustar com orçamento real.",
-    "trocaDoInversor": "Troca no ano 12 (vida útil típica). Na simulação pública, o custo é estimado em 15% do investimento; no orçamento, vale o preço do inversor. A calibrar.",
-    "coberturaMaximaSobreConsumoAtual": "Aumento de consumo previsto: o sistema é dimensionado até 120% do consumo atual, porque a distribuidora costuma pedir comprovação acima disso. A calibrar.",
-    "telhado": "Fatores sobre a geração para horas de sol direto, orientação e inclinação, e área por módulo de 550 W com folga. Valores iniciais, a calibrar.",
-    "contaDeLuz": "Faixas para aceitar a tarifa tirada da conta do cliente: pegam digitação errada sem recusar contas reais."
+    "avisosDoOrcamento": "Geração do primeiro ano acima de 120% ou abaixo de 80% da energia que a conta consegue compensar: o orçamento avisa, sem limitar o sistema.",
+    "trocaDoInversor": "Troca no ano 12 (vida útil típica), pelo preço do inversor: o do kit padrão na simulação pública e a soma dos inversores da lista no orçamento. A calibrar.",
+    "telhado": "Fatores sobre a geração para horas de sol direto, orientação e inclinação, e área por módulo de 550 W com folga. Telhado plano usa só o fator de inclinação plana, porque não tem orientação. Valores iniciais, a calibrar.",
+    "contaDeLuz": "Faixas para aceitar a tarifa tirada da conta do cliente: pegam digitação errada sem recusar contas reais. O mínimo de 3% aceita conta isenta de ICMS, que traz só PIS e COFINS."
   }
 }

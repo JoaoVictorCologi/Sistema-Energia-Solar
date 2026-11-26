@@ -1,12 +1,11 @@
 // Configuração comercial e formas de pagamento.
 import { Decimal } from 'decimal.js';
 import { db } from '../database/conexao.ts';
-import type { ConfiguracaoComercial, FormaPagamento, TipoDePagamento } from '../tipos/tabelas.ts';
+import type { ConfiguracaoComercial, FormaPagamento, MaoDeObraNoOrcamento, TipoDePagamento } from '../tipos/tabelas.ts';
 
 export interface ConfiguracaoVigente {
   margem: Decimal;
-  instalacaoPorKwp: Decimal;
-  custoReferenciaPorKwp: Decimal;
+  maoDeObraNoOrcamento: MaoDeObraNoOrcamento;
   validadeDias: number;
   limiteDesconto: Decimal;
   alteradoEm: Date;
@@ -52,18 +51,18 @@ function comoLinhaDaForma(dados: DadosDaForma, usuarioId: number | null) {
 // A mais recente vale; as anteriores ficam como histórico das alterações.
 export async function buscarConfiguracaoComercial(): Promise<ConfiguracaoVigente | undefined> {
   const linha = await db<ConfiguracaoComercial>('configuracao_comercial')
-    .select('margem', 'instalacao_por_kwp', 'custo_referencia_por_kwp', 'validade_dias', 'limite_desconto', 'criado_em')
+    .select('margem', 'mao_de_obra_no_orcamento', 'validade_dias', 'limite_desconto', 'criado_em')
     .orderBy('id', 'desc')
     .first();
   return linha && {
-    margem: new Decimal(linha.margem), instalacaoPorKwp: new Decimal(linha.instalacao_por_kwp), custoReferenciaPorKwp: new Decimal(linha.custo_referencia_por_kwp),
+    margem: new Decimal(linha.margem), maoDeObraNoOrcamento: linha.mao_de_obra_no_orcamento,
     validadeDias: linha.validade_dias, limiteDesconto: new Decimal(linha.limite_desconto), alteradoEm: linha.criado_em,
   };
 }
 
 export async function registrarConfiguracaoComercial(dados: Omit<ConfiguracaoVigente, 'alteradoEm'>, usuarioId: number): Promise<void> {
   await db<ConfiguracaoComercial>('configuracao_comercial').insert({
-    margem: dados.margem.toString(), instalacao_por_kwp: dados.instalacaoPorKwp.toString(), custo_referencia_por_kwp: dados.custoReferenciaPorKwp.toString(),
+    margem: dados.margem.toString(), mao_de_obra_no_orcamento: dados.maoDeObraNoOrcamento,
     validade_dias: dados.validadeDias, limite_desconto: dados.limiteDesconto.toString(), alterado_por: usuarioId,
   });
 }

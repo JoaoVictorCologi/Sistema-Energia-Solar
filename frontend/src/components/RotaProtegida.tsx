@@ -21,7 +21,9 @@ export function RotaDoNivel({ nivel }: { nivel: NivelDeAcesso }) {
   return (
     <>
       <h1 className="font-heading text-3xl font-medium tracking-tight text-brand-blue">Sem permissão</h1>
-      <p className="mt-3 text-sm text-muted-foreground">Esta tela é da gestão. Se precisar dela, fale com o gestor da equipe.</p>
+      <p className="mt-3 text-sm text-muted-foreground">
+        {nivel === 'admin' ? 'Esta tela é da TI, só do administrador do sistema.' : 'Esta tela é da gestão. Se precisar dela, fale com o gestor da equipe.'}
+      </p>
     </>
   );
 }

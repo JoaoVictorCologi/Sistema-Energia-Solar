@@ -7,6 +7,7 @@ interface OpcoesDoLimite {
 }
 
 // Conta as requisições por IP dentro da janela; a de número maximo + 1 recebe 429.
+// A contagem vive na instância: cada rota cria o seu limite.
 export function criarLimite({ janelaMs, maximo }: OpcoesDoLimite) {
   return rateLimit({
     windowMs: janelaMs,
@@ -16,6 +17,3 @@ export function criarLimite({ janelaMs, maximo }: OpcoesDoLimite) {
     message: { error: { code: 'MUITAS_REQUISICOES', message: 'Muitas requisições. Aguarde um pouco e tente de novo.' } },
   });
 }
-
-// Limite padrão para rotas públicas: 30 requisições por minuto por IP. A contagem vive na instância, por isso cada router cria a sua.
-export const limitePublico = criarLimite({ janelaMs: 60_000, maximo: 30 });

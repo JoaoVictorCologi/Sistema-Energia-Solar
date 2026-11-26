@@ -58,7 +58,7 @@ describe('configurações comerciais', () => {
     const resposta = await request(criarApp()).get(CONFIG).set('Cookie', GESTOR);
 
     expect(resposta.body.configuracao).toEqual({
-      margem: 0.2, instalacaoPorKwp: 700, custoReferenciaPorKwp: 4000, validadeDias: 10, limiteDesconto: 0.1, alteradoEm: CONFIGURACAO_INICIAL.alteradoEm.toISOString(),
+      margem: 0.2, maoDeObraNoOrcamento: 'item', validadeDias: 10, limiteDesconto: 0.1, alteradoEm: CONFIGURACAO_INICIAL.alteradoEm.toISOString(),
     });
   });
 
@@ -68,7 +68,7 @@ describe('configurações comerciais', () => {
     expect(resposta.status).toBe(200);
     const [dados, usuarioId] = vi.mocked(registrarConfiguracaoComercial).mock.calls[0];
     expect(dados.margem.toString()).toBe('0.25');
-    expect(dados.instalacaoPorKwp.toString()).toBe('700');
+    expect(dados.maoDeObraNoOrcamento).toBe('item');
     expect(usuarioId).toBe(3);
   });
 

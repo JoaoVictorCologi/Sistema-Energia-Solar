@@ -44,6 +44,38 @@ describe('faturamento do mês — GD II (Lei 14.300)', () => {
     expect(resultado.parcelaFioB.isZero()).toBe(true);
     expect(duas(resultado.creditosNoFimDoMes)).toBe('42');
   });
+
+  describe('custo de disponibilidade como piso da fatura (REN 1.000, art. 655-I)', () => {
+    const TRIFASICO = { ...EXEMPLO, consumoMinimo: kwh(100) };
+
+    it('trifásico: a compensação para quando a fatura chega ao mínimo, e o resto fica como crédito', () => {
+      // Cada kWh compensado tira 0,980392 − 0,156863 da fatura: (264,87 − 100) × 0,980392 ÷ 0,823529 = 196,27 kWh.
+      const { resultado } = faturarMes(TRIFASICO, []);
+
+      expect(duas(resultado.energiaCompensada)).toBe('196.27');
+      expect(duas(resultado.faturaComSolar)).toBe(duas(EXEMPLO.tarifaCheia.times(100)));
+      expect(duas(resultado.parcelaFioB)).toBe('30.79');
+      expect(duas(resultado.creditosNoFimDoMes)).toBe('119.05');
+    });
+
+    it('quando o consumo líquido com o Fio B passa do mínimo, compensa toda a energia disponível', () => {
+      // Consumo da rede 400 − 60 = 340; injeção 200 − 60 = 140: o limite seria 285,71 kWh.
+      const { resultado } = faturarMes({ ...TRIFASICO, geracao: kwh(200) }, []);
+
+      expect(duas(resultado.energiaCompensada)).toBe('140');
+      expect(duas(resultado.faturaComSolar)).toBe('218.04');
+      expect(resultado.creditosNoFimDoMes.isZero()).toBe(true);
+    });
+
+    it('consumo da rede igual ao mínimo: nada é compensado e toda a injeção vira crédito', () => {
+      // Autoconsumo 30% × 60 = 18; consumo da rede 118 − 18 = 100; injeção 42.
+      const { resultado } = faturarMes({ ...TRIFASICO, consumo: kwh(118), geracao: kwh(60) }, []);
+
+      expect(resultado.energiaCompensada.isZero()).toBe(true);
+      expect(duas(resultado.faturaComSolar)).toBe(duas(EXEMPLO.tarifaCheia.times(100)));
+      expect(duas(resultado.creditosNoFimDoMes)).toBe('42');
+    });
+  });
 });
 
 describe('faturamento do mês — GD I', () => {

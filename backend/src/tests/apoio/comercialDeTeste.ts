@@ -3,7 +3,7 @@ import { Decimal } from 'decimal.js';
 import type { ConfiguracaoVigente, FormaDePagamento } from '../../repositories/configuracoesRepository.ts';
 
 export const CONFIGURACAO_INICIAL: ConfiguracaoVigente = {
-  margem: new Decimal('0.20'), instalacaoPorKwp: new Decimal(700), custoReferenciaPorKwp: new Decimal(4000), validadeDias: 10,
+  margem: new Decimal('0.20'), maoDeObraNoOrcamento: 'item', validadeDias: 10,
   limiteDesconto: new Decimal('0.10'), alteradoEm: new Date('2026-11-04T12:00:00Z'),
 };
 

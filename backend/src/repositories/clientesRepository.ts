@@ -1,7 +1,7 @@
-// Clientes. Os módulos só leem por aqui (buscarClientePorId, listarClientes); a gravação é do pedido de proposta.
+// Clientes. Os módulos só leem por aqui (buscarClientePorId, listarClientes); só o pedido de proposta grava e só o titular, pela gestão, exclui.
 import type { Knex } from 'knex';
 import { db } from '../database/conexao.ts';
-import type { Cliente, ContatoPreferido, MelhorHorario, Simulacao } from '../tipos/tabelas.ts';
+import type { Cliente, ContatoPreferido, MelhorHorario, Proposta, Simulacao } from '../tipos/tabelas.ts';
 import { comoTrechoDoLike } from '../utils/busca.ts';
 
 export type ClienteResumo = Pick<Cliente, 'id' | 'nome' | 'email' | 'telefone' | 'cep' | 'aceite_em' | 'criado_em'
@@ -80,5 +80,19 @@ export async function registrarPedidoDeProposta(pedido: DadosDoPedido): Promise<
       .returning('id');
     await transacao<Simulacao>('simulacao').where({ id: simulacao.id }).update({ cliente_id: id, atualizado_em: pedido.aceiteEm });
     return 'criado';
+  });
+}
+
+// LGPD: a pedido do titular, sai tudo o que é dele, numa transação: os orçamentos (itens e histórico vão junto, em
+// cascata), as simulações e o cadastro. Dado que não vai mais ser usado não fica guardado. Devolve false se não existe.
+export async function excluirCliente(id: number): Promise<boolean> {
+  return db.transaction(async (transacao) => {
+    const cliente = await transacao<Cliente>('cliente').select('id').where({ id }).forUpdate().first();
+    if (!cliente) return false;
+    // Uma instrução só para todas as versões: a ligação de cada versão com a primeira é conferida no fim dela.
+    await transacao<Proposta>('proposta').where({ cliente_id: id }).del();
+    await transacao<Simulacao>('simulacao').where({ cliente_id: id }).del();
+    await transacao<Cliente>('cliente').where({ id }).del();
+    return true;
   });
 }

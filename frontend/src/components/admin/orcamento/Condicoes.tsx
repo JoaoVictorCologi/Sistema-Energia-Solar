@@ -56,11 +56,13 @@ export function Condicoes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtu
   const ativas = (formas.dados ?? []).filter((forma) => forma.ativa);
   const forma = ativas.find((item) => item.id === Number(formaId));
   const condicoes = proposta.condicoes ?? [];
+  const camposExibidos = ['formaPagamentoId', ...(forma && forma.tipo !== 'avista' ? ['entrada', 'parcelas'] : []), ...(forma && forma.tipo !== 'avista' && forma.carenciaMaximaDias > 0 ? ['carenciaDias'] : [])];
 
   async function incluir(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (!forma) return;
-    const valores = { entrada: lerNumeroOpcional(entrada), parcelas: lerNumeroOpcional(parcelas), carenciaDias: lerNumeroOpcional(carencia) };
+    // A carência só vai quando a forma a aceita: o campo some nas outras, e um valor antigo não pode seguir escondido.
+    const valores = { entrada: lerNumeroOpcional(entrada), parcelas: lerNumeroOpcional(parcelas), carenciaDias: forma.carenciaMaximaDias > 0 ? lerNumeroOpcional(carencia) : undefined };
     // Os limites vêm da forma escolhida: a tela os aponta sem esperar a API, que confere de novo.
     if (forma.tipo !== 'avista' && valores.parcelas !== undefined && !(valores.parcelas >= forma.parcelasMinimas && valores.parcelas <= forma.parcelasMaximas)) {
       setErro(new ErroDaApi(400, 'ENTRADA_INVALIDA', '', { parcelas: `Escolha de ${forma.parcelasMinimas} a ${forma.parcelasMaximas} parcelas.` }));
@@ -88,7 +90,7 @@ export function Condicoes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtu
         </ul>
       )}
       <form onSubmit={incluir} noValidate className="mt-5 flex flex-col gap-4">
-        <CampoDeSelecao id="condicao-forma" rotulo="Forma de pagamento" value={formaId} erro={erro?.campos.formaPagamentoId} onChange={(evento) => setFormaId(evento.target.value)}
+        <CampoDeSelecao id="condicao-forma" rotulo="Forma de pagamento" value={formaId} erro={erro?.campos.formaPagamentoId} onChange={(evento) => { setFormaId(evento.target.value); setEntrada(''); setParcelas(''); setCarencia(''); setErro(null); }}
           ajuda={forma ? limitesDaForma(forma) : formas.erro ?? undefined}>
           <option value="">Escolha…</option>
           {ativas.map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
@@ -102,7 +104,7 @@ export function Condicoes({ proposta, aoAtualizar }: { proposta: Proposta; aoAtu
             )}
           </div>
         )}
-        {mensagemGeral(erro) && <Aviso>{mensagemGeral(erro)}</Aviso>}
+        {mensagemGeral(erro, camposExibidos) && <Aviso>{mensagemGeral(erro, camposExibidos)}</Aviso>}
         <button type="submit" disabled={ocupado || !forma} className={classeDoBotaoSecundario + ' self-start'}>{ocupado ? 'Calculando…' : 'Incluir condição'}</button>
       </form>
     </Cartao>

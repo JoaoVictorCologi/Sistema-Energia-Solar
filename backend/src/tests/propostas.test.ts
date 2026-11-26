@@ -4,24 +4,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { criarApp } from '../app.ts';
 import { buscarClientePorId, type ClienteResumo } from '../repositories/clientesRepository.ts';
 import { buscarConfiguracaoComercial, buscarFormaDePagamento } from '../repositories/configuracoesRepository.ts';
-import { atualizarEquipamento, inserirEquipamento, type EquipamentoDoCatalogo } from '../repositories/equipamentosRepository.ts';
+import { atualizarEquipamento, buscarEquipamento, inserirEquipamento, type EquipamentoDoCatalogo } from '../repositories/equipamentosRepository.ts';
+import { buscarKit, buscarKitPadrao, listarItensDoKit, type ItemDoKit, type KitGravado } from '../repositories/kitsRepository.ts';
+import { listarCategorias } from '../repositories/mercadologicoRepository.ts';
+import { listarUltimasBandeiras } from '../repositories/bandeirasRepository.ts';
 import { buscarUltimoIndicador } from '../repositories/indicadoresRepository.ts';
 import { buscarIrradiacaoDoMunicipio } from '../repositories/irradiacaoRepository.ts';
 import {
   alterarRascunho, atualizarStatusDaProposta, buscarProposta, criarRascunho, excluirRascunho, listarEventos, listarPropostas, listarVersoes,
-  type AjusteGravado, type CondicaoGravada, type EscolhasDaProposta, type EventoDaProposta, type Evento, type PropostaCalculada, type PropostaGravada,
+  type AjusteGravado, type CondicaoGravada, type EscolhasDaProposta, type EventoDaProposta, type Evento, type NovoItem, type PropostaCalculada, type PropostaGravada,
 } from '../repositories/propostasRepository.ts';
 import { buscarSimulacaoPorCodigo, buscarSimulacaoPorId } from '../repositories/simulacoesRepository.ts';
 import { buscarTarifaVigente } from '../repositories/tarifasRepository.ts';
 import { gerarToken } from '../services/authService.ts';
 import { hojeEmSaoPaulo, somarDias } from '../utils/datas.ts';
 import { AVISTA, CARTAO, CONFIGURACAO_INICIAL, FINANCIAMENTO } from './apoio/comercialDeTeste.ts';
+import { mesesVerdes } from './apoio/bandeirasDeTeste.ts';
+import { equipamentoDeTeste } from './apoio/kitDeTeste.ts';
 
 vi.mock('../repositories/usuariosRepository.ts', () => import('./apoio/usuariosDeTeste.ts'));
 vi.mock('../repositories/clientesRepository.ts', () => ({ buscarClientePorId: vi.fn() }));
 vi.mock('../repositories/configuracoesRepository.ts', () => ({ buscarConfiguracaoComercial: vi.fn(), buscarFormaDePagamento: vi.fn() }));
-vi.mock('../repositories/equipamentosRepository.ts', () => ({ listarEquipamentos: vi.fn(async () => []), inserirEquipamento: vi.fn(), atualizarEquipamento: vi.fn() }));
+vi.mock('../repositories/equipamentosRepository.ts', () => ({ listarEquipamentos: vi.fn(async () => []), buscarEquipamento: vi.fn(), inserirEquipamento: vi.fn(), atualizarEquipamento: vi.fn() }));
+vi.mock('../repositories/kitsRepository.ts', () => ({ buscarKitPadrao: vi.fn(), buscarKit: vi.fn(), listarItensDoKit: vi.fn() }));
+vi.mock('../repositories/mercadologicoRepository.ts', () => ({ listarCategorias: vi.fn() }));
 vi.mock('../repositories/indicadoresRepository.ts', () => ({ buscarUltimoIndicador: vi.fn() }));
+vi.mock('../repositories/bandeirasRepository.ts', () => ({ listarUltimasBandeiras: vi.fn() }));
 vi.mock('../repositories/irradiacaoRepository.ts', () => ({ buscarIrradiacaoDoMunicipio: vi.fn() }));
 vi.mock('../repositories/municipiosRepository.ts', () => ({ buscarMunicipio: vi.fn(async () => ({ codigoIbge: 3530508, nome: 'Mococa', uf: 'SP' })) }));
 vi.mock('../repositories/propostasRepository.ts', () => ({
@@ -51,12 +59,32 @@ const SIMULACAO = {
 };
 
 function equipamento(dados: Partial<EquipamentoDoCatalogo>): EquipamentoDoCatalogo {
-  return { id: 1, tipo: 'modulo', fabricante: 'Fabricante', modelo: 'M', potenciaW: new Decimal(550), degradacaoAnual: null, preco: new Decimal(700), ativo: true, ...dados };
+  return equipamentoDeTeste({ id: 1, tipo: 'modulo', nome: 'Fabricante M', fabricante: 'Fabricante', modelo: 'M', potenciaW: new Decimal(550), preco: new Decimal(700), categoriaId: 2, ...dados });
 }
 
+// Departamentos e categorias que os itens usam.
+const CATEGORIAS = [
+  { id: 1, paiId: null, nivel: 1, nome: 'Geração', ativa: true }, { id: 2, paiId: 1, nivel: 2, nome: 'Módulos fotovoltaicos', ativa: true },
+  { id: 3, paiId: null, nivel: 1, nome: 'Conversão', ativa: true }, { id: 4, paiId: 3, nivel: 2, nome: 'Inversores', ativa: true },
+  { id: 5, paiId: null, nivel: 1, nome: 'Serviços', ativa: true }, { id: 6, paiId: 5, nivel: 2, nome: 'Mão de obra', ativa: true },
+  { id: 7, paiId: null, nivel: 1, nome: 'Estrutura e fixação', ativa: true }, { id: 8, paiId: 7, nivel: 2, nome: 'Cerâmica', ativa: true },
+];
+// O kit padrão (1) reproduz o antigo módulo + inversor + instalação de R$ 700 por kWp: 6 × 700 + 3.500 + 3,3 × 700 = 10.010.
+const KITS: KitGravado[] = [
+  { id: 1, nome: 'Kit padrão', descricao: null, padrao: true, ativo: true },
+  { id: 2, nome: 'Kit cerâmico', descricao: null, padrao: false, ativo: true },
+];
+const REGRAS_DOS_KITS: Record<number, [number, ItemDoKit['base'], string][]> = {
+  1: [[1, 'dimensionamento', '1'], [2, 'dimensionamento', '1'], [4, 'por_kwp', '1']],
+  2: [[3, 'dimensionamento', '1'], [2, 'dimensionamento', '1'], [4, 'por_kwp', '1'], [5, 'por_modulo', '2']],
+};
+
 // O "banco": mesma regra do repository real (só o rascunho muda; erro no cálculo não grava nada).
+type ItemNoBanco = NovoItem & { id: number };
+
 interface PropostaNoBanco {
   proposta: PropostaGravada;
+  itens: ItemNoBanco[];
   ajustes: AjusteGravado[];
   condicoes: CondicaoGravada[];
   eventos: (EventoDaProposta & { usuarioId: number | null })[];
@@ -68,11 +96,30 @@ let proximoItem: number;
 
 const noBanco = (id: number) => banco.find(({ proposta }) => proposta.id === id);
 const comoEvento = ({ usuarioId, tipo, descricao, justificativa }: Evento) => ({ usuarioId, tipo, descricao, justificativa: justificativa ?? null, usuario: null, criadoEm: new Date() });
-const comId = <T extends { id: number }>(itens: T[]) => itens.map((item) => ({ ...item, id: proximoItem++ }));
+const comId = <T extends object>(itens: T[]) => itens.map((item) => ({ ...item, id: proximoItem++ }));
+const produto = (id: number) => catalogo.find((item) => item.id === id)!;
 
-function calcularCom(calcular: (estado: never) => PropostaCalculada, escolhas: EscolhasDaProposta, ajustes: AjusteGravado[], condicoes: CondicaoGravada[]): PropostaCalculada {
-  const ativo = (id: number) => catalogo.find((item) => item.id === id && item.ativo);
-  return calcular({ escolhas, modulo: ativo(escolhas.moduloId), inversor: ativo(escolhas.inversorId), ajustes, condicoes } as never);
+// O produto vem como está no cadastro agora, ativo ou não: o cálculo é quem recusa o inativo.
+function calcularCom(calcular: (estado: never) => PropostaCalculada, escolhas: EscolhasDaProposta, itens: ItemNoBanco[], ajustes: AjusteGravado[], condicoes: CondicaoGravada[]): PropostaCalculada {
+  const doRascunho = itens.map(({ equipamentoId, ...item }) => ({ ...item, equipamento: produto(equipamentoId) }));
+  return calcular({ escolhas, itens: doRascunho, ajustes, condicoes } as never);
+}
+
+// Mesma ordem do repository: lista inteira, inclusão, alteração e remoção. Produto repetido desfaz tudo.
+function itensDepoisDa(mudanca: Parameters<typeof alterarRascunho>[1], atuais: ItemNoBanco[]): ItemNoBanco[] | 'item_nao_encontrado' | 'item_duplicado' {
+  let itens = mudanca.substituirItens ? comId(mudanca.substituirItens) : [...atuais];
+  if (mudanca.novoItem) itens = [...itens, ...comId([mudanca.novoItem])];
+  const alterar = mudanca.alterarItem;
+  if (alterar) {
+    if (!itens.some(({ id }) => id === alterar.id)) return 'item_nao_encontrado';
+    itens = itens.map((item) => (item.id === alterar.id
+      ? { ...item, equipamentoId: alterar.equipamentoId, origem: 'manual' as const, base: null, fator: null, quantidade: alterar.quantidade } : item));
+  }
+  if (mudanca.removerItemId) {
+    if (!itens.some(({ id }) => id === mudanca.removerItemId)) return 'item_nao_encontrado';
+    itens = itens.filter(({ id }) => id !== mudanca.removerItemId);
+  }
+  return new Set(itens.map(({ equipamentoId }) => equipamentoId)).size === itens.length ? itens : 'item_duplicado';
 }
 
 const colunasDoCalculo = ({ investimento, validaAte, snapshot }: PropostaCalculada) => ({ investimento, validaAte, snapshot: JSON.parse(JSON.stringify(snapshot)) as unknown });
@@ -82,14 +129,15 @@ function prepararBanco(): void {
     const origem = dados.copiarDe ? noBanco(dados.copiarDe) : undefined;
     const ajustes = comId(origem?.ajustes ?? []);
     const condicoes = comId(origem?.condicoes ?? []);
+    const itens = comId(dados.itens ?? origem?.itens.map(({ id: _id, ...item }) => item) ?? []);
     const id = banco.length + 1;
-    const calculada = calcularCom(calcular as never, dados.escolhas, ajustes, condicoes);
+    const calculada = calcularCom(calcular as never, dados.escolhas, itens, ajustes, condicoes);
     banco.push({
       proposta: {
         id, clienteId: dados.clienteId, simulacaoId: dados.simulacaoId, status: 'rascunho', escolhas: dados.escolhas, versao: dados.versao, propostaRaizId: dados.raizId,
         observacoes: dados.observacoes, criadoEm: new Date(), ...colunasDoCalculo(calculada),
       },
-      ajustes, condicoes, eventos: [comoEvento(dados.evento)],
+      itens, ajustes, condicoes, eventos: [comoEvento(dados.evento)],
     });
     return id;
   });
@@ -103,12 +151,15 @@ function prepararBanco(): void {
     if (mudanca.removerCondicaoId && !condicoes.some((item) => item.id === mudanca.removerCondicaoId)) return 'item_nao_encontrado';
     const novosAjustes = ajustes.filter((item) => item.id !== mudanca.removerAjusteId);
     const novasCondicoes = condicoes.filter((item) => item.id !== mudanca.removerCondicaoId);
+    const itens = itensDepoisDa(mudanca, atual.itens);
+    if (typeof itens === 'string') return itens;
     const escolhas = mudanca.escolhas ?? atual.proposta.escolhas;
-    const calculada = calcularCom(calcular as never, escolhas, novosAjustes, novasCondicoes);
+    const calculada = calcularCom(calcular as never, escolhas, itens, novosAjustes, novasCondicoes);
     atual.proposta = {
       ...atual.proposta, ...colunasDoCalculo(calculada), escolhas,
       ...(mudanca.observacoes !== undefined && { observacoes: mudanca.observacoes }), ...(mudanca.enviar && { status: 'enviada' as const }),
     };
+    atual.itens = itens;
     atual.ajustes = novosAjustes;
     atual.condicoes = novasCondicoes;
     atual.eventos.push(comoEvento(mudanca.evento));
@@ -135,9 +186,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   catalogo = [
     equipamento({ id: 1 }),
-    equipamento({ id: 2, tipo: 'inversor', modelo: 'I3', potenciaW: new Decimal(3000), preco: new Decimal(3500) }),
-    equipamento({ id: 3, modelo: 'M2', preco: new Decimal(800) }),
+    equipamento({ id: 2, tipo: 'inversor', nome: 'Inversor 3 kW', modelo: 'I3', potenciaW: new Decimal(3000), preco: new Decimal(3500), categoriaId: 4 }),
+    equipamento({ id: 3, nome: 'Fabricante M2', modelo: 'M2', preco: new Decimal(800) }),
+    equipamentoDeTeste({ id: 4, tipo: 'mao_de_obra', nome: 'Mão de obra', unidade: 'kWp', fracionavel: true, preco: new Decimal(700), categoriaId: 6 }),
+    equipamentoDeTeste({ id: 5, tipo: 'material', nome: 'Gancho', preco: new Decimal(10), categoriaId: 8 }),
+    equipamento({ id: 6, tipo: 'inversor', nome: 'Inversor 5 kW', modelo: 'I5', potenciaW: new Decimal(5000), preco: new Decimal(5000), categoriaId: 4 }),
   ];
+  vi.mocked(listarCategorias).mockResolvedValue(CATEGORIAS);
+  vi.mocked(buscarEquipamento).mockImplementation(async (id) => catalogo.find((item) => item.id === id));
+  vi.mocked(buscarKitPadrao).mockImplementation(async () => KITS.find(({ padrao }) => padrao));
+  vi.mocked(buscarKit).mockImplementation(async (id) => KITS.find((kit) => kit.id === id));
+  vi.mocked(listarItensDoKit).mockImplementation(async (kitId) => (REGRAS_DOS_KITS[kitId] ?? []).map(([equipamentoId, base, fator], indice) => ({
+    id: kitId * 100 + indice, base, fator: new Decimal(fator), equipamento: produto(equipamentoId),
+  })));
   banco = [];
   proximoItem = 1;
   prepararBanco();
@@ -147,11 +208,12 @@ beforeEach(() => {
   vi.mocked(buscarTarifaVigente).mockResolvedValue(TARIFA_B1);
   vi.mocked(buscarIrradiacaoDoMunicipio).mockResolvedValue({ id: 7, hspAnual: new Decimal('5.283'), hspMensal: HSP_MOCOCA.map((hsp) => new Decimal(hsp)) });
   vi.mocked(buscarUltimoIndicador).mockImplementation(async (serie) => ({ data: '2026-09-01', valor: new Decimal(serie === 432 ? '13.75' : '4.58') }));
+  vi.mocked(listarUltimasBandeiras).mockImplementation(mesesVerdes);
   vi.mocked(buscarConfiguracaoComercial).mockResolvedValue(CONFIGURACAO_INICIAL);
   vi.mocked(buscarFormaDePagamento).mockImplementation(async (id) => [AVISTA, CARTAO, FINANCIAMENTO].find((forma) => forma.id === id));
 });
 
-const novaProposta = (corpo: object = { simulacao: CODIGO, moduloId: 1, inversorId: 2 }) =>
+const novaProposta = (corpo: object = { simulacao: CODIGO }) =>
   request(criarApp()).post('/api/admin/propostas').set('Cookie', OPERADOR).send(corpo);
 const comoOperador = (metodo: 'post' | 'patch' | 'delete' | 'get', rota: string, corpo?: object) =>
   request(criarApp())[metodo](`/api/admin/propostas/${rota}`).set('Cookie', OPERADOR).send(corpo);
@@ -186,16 +248,20 @@ describe('acesso', () => {
 });
 
 describe('POST /api/admin/propostas', () => {
-  it('calcula o preço no backend: (módulos + inversor + instalação) × (1 + margem)', async () => {
+  it('nasce do kit padrão e calcula no backend: Σ (preço × quantidade) × (1 + margem)', async () => {
     const resposta = await novaProposta();
 
     expect(resposta.status).toBe(201);
     const { proposta } = resposta.body;
-    // 6 módulos × 700 + inversor 3.500 + 3,3 kWp × 700 de instalação = 10.010; com 20% de margem = 12.012.
-    expect(proposta.precos).toEqual({ modulos: 4200, inversor: 3500, instalacao: 2310, margem: 2002, calculado: 12012, ajustes: 0, investimento: 12012 });
+    // 6 módulos × 700 + inversor 3.500 + 3,3 kWp × 700 de mão de obra = 10.010; com 20% de margem = 12.012.
+    expect(proposta.precos).toEqual({ subtotal: 10010, margem: 2002, calculado: 12012, ajustes: 0, investimento: 12012 });
     expect(proposta.investimento).toBe(12012);
-    expect(proposta.equipamentos.modulo).toMatchObject({ id: 1, quantidade: 6, preco: 700 });
-    expect(proposta.equipamentos.inversor).toMatchObject({ id: 2, quantidade: 1, potenciaW: 3000 });
+    expect(proposta.escolhas.kitId).toBe(1);
+    expect(proposta.itens).toEqual([
+      expect.objectContaining({ equipamentoId: 1, tipo: 'modulo', departamento: 'Geração', origem: 'kit', base: 'dimensionamento', quantidade: 6, precoUnitario: 700, custo: 4200 }),
+      expect.objectContaining({ equipamentoId: 2, tipo: 'inversor', departamento: 'Conversão', origem: 'kit', quantidade: 1, custo: 3500 }),
+      expect.objectContaining({ equipamentoId: 4, tipo: 'mao_de_obra', departamento: 'Serviços', origem: 'kit', base: 'por_kwp', quantidade: 3.3, custo: 2310 }),
+    ]);
     expect(proposta.cliente).toEqual({ nome: 'Maria', email: 'maria@exemplo.com', telefone: '19999990000', cep: '13730250' });
     expect(proposta.status).toBe('rascunho');
     expect(proposta.versao).toBe(1);
@@ -213,9 +279,9 @@ describe('POST /api/admin/propostas', () => {
   });
 
   it.each([
-    ['preço enviado no body', { simulacao: CODIGO, moduloId: 1, inversorId: 2, investimento: 1 }, 'investimento'],
-    ['simulação que não é código', { simulacao: '3', moduloId: 1, inversorId: 2 }, 'simulacao'],
-    ['sem inversor', { simulacao: CODIGO, moduloId: 1 }, 'inversorId'],
+    ['preço enviado no body', { simulacao: CODIGO, investimento: 1 }, 'investimento'],
+    ['simulação que não é código', { simulacao: '3' }, 'simulacao'],
+    ['módulo escolhido na criação (os itens vêm do kit)', { simulacao: CODIGO, moduloId: 1 }, 'moduloId'],
   ])('%s → 400, sem gravar', async (_caso, corpo, campo) => {
     const resposta = await novaProposta(corpo);
 
@@ -224,21 +290,26 @@ describe('POST /api/admin/propostas', () => {
     expect(criarRascunho).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['inversor no lugar do módulo', { moduloId: 2, inversorId: 2 }],
-    ['equipamento inativo', { moduloId: 1, inversorId: 2 }],
-  ])('%s → 400 EQUIPAMENTO_INVALIDO, sem gravar', async (caso, ids) => {
-    if (caso === 'equipamento inativo') catalogo[0].ativo = false;
+  it('com outro kit, os itens vêm dele', async () => {
+    const { proposta } = (await novaProposta({ simulacao: CODIGO, kitId: 2 })).body;
 
-    const resposta = await novaProposta({ simulacao: CODIGO, ...ids });
+    expect(proposta.escolhas.kitId).toBe(2);
+    expect(proposta.itens.map(({ equipamentoId, quantidade }: { equipamentoId: number; quantidade: number }) => [equipamentoId, quantidade])).toEqual([[3, 6], [2, 1], [4, 3.3], [5, 12]]);
+  });
 
-    expect(resposta.status).toBe(400);
-    expect(resposta.body.error.code).toBe('EQUIPAMENTO_INVALIDO');
+  it('kit inexistente → 404; kit sem módulo ativo → 409, sem gravar', async () => {
+    expect((await novaProposta({ simulacao: CODIGO, kitId: 99 })).body.error.code).toBe('KIT_NAO_ENCONTRADO');
+    catalogo[0].ativo = false;
+
+    const resposta = await novaProposta();
+
+    expect(resposta.status).toBe(409);
+    expect(resposta.body.error.code).toBe('KIT_INCOMPLETO');
     expect(banco).toHaveLength(0);
   });
 
   it('simulação inexistente → 404; sem pedido de cliente → 422', async () => {
-    expect((await novaProposta({ simulacao: 'b1f811c5-cd03-45d1-b9aa-f107b9eefb47', moduloId: 1, inversorId: 2 })).status).toBe(404);
+    expect((await novaProposta({ simulacao: 'b1f811c5-cd03-45d1-b9aa-f107b9eefb47' })).status).toBe(404);
 
     vi.mocked(buscarSimulacaoPorCodigo).mockResolvedValue({ ...SIMULACAO, cliente_id: null });
     const semCliente = await novaProposta();
@@ -562,43 +633,39 @@ describe('condições de pagamento', () => {
 });
 
 describe('revisão do rascunho', () => {
-  it('trocar equipamento ou premissa sem justificativa → 400', async () => {
+  it('revisar premissa sem justificativa → 400', async () => {
     await novaProposta();
 
-    const resposta = await comoOperador('patch', '1', { moduloId: 3 });
+    const resposta = await comoOperador('patch', '1', { revisao: { performanceRatio: 0.8 } });
 
     expect(resposta.status).toBe(400);
     expect(resposta.body.error.code).toBe('JUSTIFICATIVA_OBRIGATORIA');
   });
 
-  it('com justificativa, recalcula com o novo módulo e registra', async () => {
+  it('com justificativa, recalcula com as premissas revisadas; a origem diz "revisado"', async () => {
     await novaProposta();
 
-    const { proposta } = (await comoOperador('patch', '1', { moduloId: 3, justificativa: 'Módulo em promoção acabou' })).body;
+    const { proposta } = (await comoOperador('patch', '1', { revisao: { performanceRatio: 0.8, telhado: { orientacao: 'leste' } }, justificativa: 'Visita técnica' })).body;
 
-    expect(proposta.equipamentos.modulo).toMatchObject({ id: 3, preco: 800 });
-    expect(proposta.precos.modulos).toBe(4800);
-    expect(proposta.historico.at(-1)).toMatchObject({ tipo: 'revisao', justificativa: 'Módulo em promoção acabou' });
-  });
-
-  it('a quantidade de módulos revisada define o preço; a origem das premissas diz "revisado"', async () => {
-    await novaProposta();
-
-    const { proposta } = (await comoOperador('patch', '1', {
-      revisao: { quantidadeDeModulos: 8, performanceRatio: 0.8, telhado: { orientacao: 'leste' } }, justificativa: 'Visita técnica',
-    })).body;
-
-    expect(proposta.dimensionamento.numeroModulos).toBe(8);
-    expect(proposta.precos.modulos).toBe(5600);
-    expect(proposta.revisao).toMatchObject({ quantidadeDeModulos: 8 });
     expect(proposta.premissas).toMatchObject({ performanceRatio: 0.8, telhado: { fator: 0.88 } });
     expect(proposta.premissas.origem).toMatchObject({ performanceRatio: 'revisado', telhado: 'revisado', simultaneidade: 'estimado' });
+    expect(proposta.historico.at(-1)).toMatchObject({ tipo: 'revisao', justificativa: 'Visita técnica' });
+  });
+
+  it('o telhado revisado refaz a quantidade de módulos que veio do kit, e a mão de obra acompanha', async () => {
+    await novaProposta();
+
+    const { proposta } = (await comoOperador('patch', '1', { revisao: { telhado: { orientacao: 'sul' } }, justificativa: 'Telhado voltado ao sul' })).body;
+
+    expect(proposta.itens[0].quantidade).toBeGreaterThan(6);
+    expect(proposta.itens[2].quantidade).toBe(proposta.itens[0].quantidade * 0.55);
   });
 
   it.each([
     ['PR fora da faixa', { revisao: { performanceRatio: 0.95 }, justificativa: 'Teste' }, 'revisao.performanceRatio'],
     ['simultaneidade fora da faixa', { revisao: { simultaneidade: 0.9 }, justificativa: 'Teste' }, 'revisao.simultaneidade'],
-    ['módulos zerados', { revisao: { quantidadeDeModulos: 0 }, justificativa: 'Teste' }, 'revisao.quantidadeDeModulos'],
+    ['quantidade de módulos na revisão (agora é na lista)', { revisao: { quantidadeDeModulos: 8 }, justificativa: 'Teste' }, 'quantidadeDeModulos'],
+    ['módulo trocado no rascunho (agora é na lista)', { moduloId: 3, justificativa: 'Teste' }, 'moduloId'],
     ['nada para mudar', {}, 'corpo'],
     ['preço enviado no body', { investimento: 1, observacoes: 'x' }, 'investimento'],
   ])('%s → 400', async (_caso, corpo, campo) => {
@@ -616,16 +683,6 @@ describe('revisão do rascunho', () => {
     const { proposta } = (await comoOperador('patch', '1', { observacoes: 'Ligar depois das 18h' })).body;
 
     expect(proposta).toMatchObject({ observacoes: 'Ligar depois das 18h', investimento: 12012 });
-  });
-
-  it('equipamento inativo na troca → 400, sem mudar o rascunho', async () => {
-    await novaProposta();
-    catalogo[2].ativo = false;
-
-    const resposta = await comoOperador('patch', '1', { moduloId: 3, justificativa: 'Troca' });
-
-    expect(resposta.body.error.code).toBe('EQUIPAMENTO_INVALIDO');
-    expect(banco[0].proposta.escolhas.moduloId).toBe(1);
   });
 });
 
@@ -647,7 +704,7 @@ describe('envio e versões', () => {
     const { proposta } = (await comoOperador('post', '1/enviar')).body;
 
     expect(proposta.status).toBe('enviada');
-    expect(proposta.precos.modulos).toBe(4800);
+    expect(proposta.itens[0].custo).toBe(4800);
   });
 
   it.each([
@@ -666,8 +723,9 @@ describe('envio e versões', () => {
     expect(banco[0].proposta.investimento.toNumber()).toBe(12012);
   });
 
-  it('nova versão copia ajustes e condições, usa os preços novos e não toca na anterior', async () => {
+  it('nova versão copia itens, ajustes e condições, usa os preços novos e não toca na anterior', async () => {
     await novaProposta();
+    await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 10 });
     await comoOperador('post', '1/condicoes', { formaPagamentoId: AVISTA.id });
     await comoOperador('post', '1/ajustes', { tipo: 'desconto', descricao: 'Campanha', modo: 'valor', valor: 100 });
     const anterior = (await comoOperador('post', '1/enviar')).body.proposta;
@@ -677,7 +735,8 @@ describe('envio e versões', () => {
 
     expect(resposta.status).toBe(201);
     expect(resposta.body.proposta).toMatchObject({ id: 2, status: 'rascunho', versao: 2, propostaRaizId: 1 });
-    expect(resposta.body.proposta.precos.modulos).toBe(4800);
+    expect(resposta.body.proposta.itens[0].custo).toBe(4800);
+    expect(resposta.body.proposta.itens.at(-1)).toMatchObject({ equipamentoId: 5, origem: 'manual', quantidade: 10 });
     expect(resposta.body.proposta.ajustes).toHaveLength(1);
     expect(resposta.body.proposta.condicoes).toHaveLength(1);
     expect(resposta.body.proposta.versoes.map((versao: { versao: number; status: string }) => [versao.versao, versao.status])).toEqual([[1, 'enviada'], [2, 'rascunho']]);
@@ -708,14 +767,24 @@ describe('envio e versões', () => {
     expect(proposta).toMatchObject({ versao: 3, propostaRaizId: 1 });
   });
 
-  it('duplicar cria outro orçamento, na versão 1, e pode trocar o módulo', async () => {
+  it('duplicar cria outro orçamento, na versão 1, e pode partir de outro kit', async () => {
     await enviada();
 
-    const { proposta } = (await comoOperador('post', '1/duplicar', { moduloId: 3 })).body;
+    const { proposta } = (await comoOperador('post', '1/duplicar', { kitId: 2 })).body;
 
-    expect(proposta).toMatchObject({ id: 2, status: 'rascunho', versao: 1, propostaRaizId: null });
-    expect(proposta.equipamentos.modulo.id).toBe(3);
+    expect(proposta).toMatchObject({ id: 2, status: 'rascunho', versao: 1, propostaRaizId: null, escolhas: { kitId: 2 } });
+    expect(proposta.itens[0].equipamentoId).toBe(3);
     expect(proposta.condicoes).toHaveLength(1);
+  });
+
+  it('nova versão de um orçamento anterior aos itens nasce do kit padrão', async () => {
+    await enviada();
+    banco[0].proposta.snapshot = { ...(banco[0].proposta.snapshot as object), itens: undefined };
+    banco[0].itens = [];
+
+    const { proposta } = (await comoOperador('post', '1/nova-versao', {})).body;
+
+    expect(proposta.itens.map(({ equipamentoId }: { equipamentoId: number }) => equipamentoId)).toEqual([1, 2, 4]);
   });
 
   it('excluir rascunho → 204; inexistente → 404', async () => {
@@ -738,43 +807,225 @@ describe('envio e versões', () => {
   });
 });
 
-describe('catálogo de equipamentos', () => {
-  const MODULO = { tipo: 'modulo', fabricante: 'Fabricante', modelo: 'M600', potenciaW: 600, degradacaoAnual: 0.004, preco: 780.5 };
 
-  it('cadastra com o preço como Decimal', async () => {
-    vi.mocked(inserirEquipamento).mockImplementation(async (dados) => equipamento({ id: 3, ...dados }));
+describe('itens do orçamento', () => {
+  const itemDo = async (equipamentoId: number) => (await comoOperador('get', '1')).body.proposta.itens.find((item: { equipamentoId: number }) => item.equipamentoId === equipamentoId);
 
-    const resposta = await request(criarApp()).post('/api/admin/equipamentos').set('Cookie', GESTOR).send(MODULO);
+  it('inclui um produto ativo com a quantidade, como item manual', async () => {
+    await novaProposta();
+
+    const resposta = await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 10 });
 
     expect(resposta.status).toBe(201);
-    expect(vi.mocked(inserirEquipamento).mock.calls[0][0].preco.toString()).toBe('780.5');
-    expect(resposta.body.equipamento).toMatchObject({ id: 3, potenciaW: 600, degradacaoAnual: 0.004, preco: 780.5 });
+    expect(resposta.body.proposta.itens.at(-1)).toMatchObject({ equipamentoId: 5, departamento: 'Estrutura e fixação', origem: 'manual', quantidade: 10, custo: 100 });
+    expect(resposta.body.proposta.precos.subtotal).toBe(10110);
+    expect(resposta.body.proposta.historico.at(-1)).toMatchObject({ tipo: 'item_incluido' });
   });
 
-  it.each([
-    ['módulo acima de 800 W', { ...MODULO, potenciaW: 900 }, 'potenciaW'],
-    ['inversor com degradação', { ...MODULO, tipo: 'inversor', potenciaW: 5000 }, 'degradacaoAnual'],
-    ['preço com 3 casas', { ...MODULO, preco: 10.123 }, 'preco'],
-    ['preço negativo', { ...MODULO, preco: -1 }, 'preco'],
-  ])('%s → 400', async (_caso, corpo, campo) => {
-    const resposta = await request(criarApp()).post('/api/admin/equipamentos').set('Cookie', GESTOR).send(corpo);
+  it('quantidade com fração só em produto fracionável; produto repetido → 409; inexistente → 404; inativo → 400', async () => {
+    await novaProposta();
+    catalogo[2].ativo = false;
+
+    expect(Object.keys((await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 1.5 })).body.error.fields)).toContain('quantidade');
+    expect((await comoOperador('post', '1/itens', { equipamentoId: 1, quantidade: 2 })).body.error.code).toBe('ITEM_DUPLICADO');
+    expect((await comoOperador('post', '1/itens', { equipamentoId: 99, quantidade: 1 })).status).toBe(404);
+    expect((await comoOperador('post', '1/itens', { equipamentoId: 3, quantidade: 1 })).body.error.code).toBe('EQUIPAMENTO_INVALIDO');
+    expect(banco[0].itens).toHaveLength(3);
+  });
+
+  it('editar a quantidade torna o item manual; os itens do kit recalculam e os manuais ficam', async () => {
+    await novaProposta();
+    await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 10 });
+    const modulo = await itemDo(1);
+
+    const { proposta } = (await comoOperador('patch', `1/itens/${modulo.id}`, { quantidade: 8 })).body;
+
+    expect(proposta.itens[0]).toMatchObject({ origem: 'manual', quantidade: 8, custo: 5600 });
+    // A mão de obra é do kit: 8 × 0,55 = 4,4 kWp. O gancho é manual e continua 10.
+    expect(proposta.itens.find((item: { equipamentoId: number }) => item.equipamentoId === 4)).toMatchObject({ origem: 'kit', quantidade: 4.4 });
+    expect(proposta.itens.find((item: { equipamentoId: number }) => item.equipamentoId === 5)).toMatchObject({ quantidade: 10 });
+  });
+
+  it('o histórico mostra a quantidade com vírgula e o nome do kit sem repetir a palavra', async () => {
+    await novaProposta();
+    const maoDeObra = await itemDo(4);
+
+    const { proposta } = (await comoOperador('patch', `1/itens/${maoDeObra.id}`, { quantidade: 4.5 })).body;
+    const deVolta = (await comoOperador('post', '1/voltar-ao-kit')).body.proposta;
+
+    expect(proposta.historico.map(({ descricao }: { descricao: string }) => descricao)).toEqual([
+      'Orçamento criado a partir da simulação. Kit: Kit padrão.', 'Item alterado: 4,5 × Mão de obra.',
+    ]);
+    expect(deVolta.historico.at(-1).descricao).toBe('Lista refeita pelo kit de origem: Kit padrão.');
+  });
+
+  it('trocar o produto de um item mantém a quantidade e o torna manual', async () => {
+    await novaProposta();
+    const modulo = await itemDo(1);
+
+    const { proposta } = (await comoOperador('patch', `1/itens/${modulo.id}`, { equipamentoId: 3 })).body;
+
+    expect(proposta.itens[0]).toMatchObject({ equipamentoId: 3, origem: 'manual', quantidade: 6, custo: 4800 });
+    expect(proposta.historico.at(-1)).toMatchObject({ tipo: 'item_alterado' });
+  });
+
+  it('remove um item; o último módulo ou inversor não sai', async () => {
+    await novaProposta();
+    const maoDeObra = await itemDo(4);
+    const inversor = await itemDo(2);
+
+    expect((await comoOperador('delete', `1/itens/${maoDeObra.id}`)).body.proposta.precos.subtotal).toBe(7700);
+    const semInversor = await comoOperador('delete', `1/itens/${inversor.id}`);
+
+    expect(semInversor.status).toBe(409);
+    expect(semInversor.body.error.code).toBe('ITEM_OBRIGATORIO');
+    expect(banco[0].itens).toHaveLength(2);
+    expect((await comoOperador('delete', '1/itens/999')).status).toBe(404);
+  });
+
+  it('um segundo modelo de módulo e um segundo inversor entram, com aviso', async () => {
+    await novaProposta();
+    await comoOperador('post', '1/itens', { equipamentoId: 3, quantidade: 2 });
+
+    const { proposta } = (await comoOperador('post', '1/itens', { equipamentoId: 6, quantidade: 1 })).body;
+
+    const codigos = proposta.alertas.map(({ codigo }: { codigo: string }) => codigo);
+    expect(codigos).toContain('MODULOS_DIFERENTES');
+    // 8 módulos (4,4 kWp) e 8 kW de inversores: o sistema da lista inteira vai ao cálculo.
+    expect(proposta.dimensionamento).toMatchObject({ numeroModulos: 8, kwpInstalado: 4.4, inversorKw: 8, potenciaModuloW: null });
+  });
+
+  it('geração muito acima ou abaixo do consumo gera aviso, sem bloquear', async () => {
+    await novaProposta();
+    const modulo = await itemDo(1);
+
+    const muitos = (await comoOperador('patch', `1/itens/${modulo.id}`, { quantidade: 12 })).body.proposta;
+    const poucos = (await comoOperador('patch', `1/itens/${modulo.id}`, { quantidade: 3 })).body.proposta;
+
+    expect(muitos.alertas.map(({ codigo }: { codigo: string }) => codigo)).toEqual(expect.arrayContaining(['GERACAO_ACIMA_DO_CONSUMO', 'RAZAO_CC_CA_FORA_DA_FAIXA']));
+    expect(poucos.alertas.map(({ codigo }: { codigo: string }) => codigo)).toContain('GERACAO_ABAIXO_DO_CONSUMO');
+  });
+
+  it('trifásico de consumo baixo: o kit segue o alvo compensável da simulação, e a revisão da simultaneidade muda os módulos', async () => {
+    const pedido = { cep: '13730250', tipoLigacao: 'trifasico', subgrupo: 'B1', consumoMedioKwh: '400' };
+    vi.mocked(buscarSimulacaoPorCodigo).mockResolvedValue({ ...SIMULACAO, entrada: { pedido } });
+    vi.mocked(buscarSimulacaoPorId).mockResolvedValue({ ...SIMULACAO, entrada: { pedido } });
+
+    const { proposta } = (await novaProposta()).body;
+    const revisada = (await comoOperador('patch', '1', { revisao: { simultaneidade: 0.7 }, justificativa: 'Consumo de dia' })).body.proposta;
+
+    const modulos = (dados: { itens: { tipo: string; quantidade: number }[] }) => dados.itens.find(({ tipo }) => tipo === 'modulo')!.quantidade;
+    // O mesmo dimensionamento da simulação: o número de módulos do kit é o do motor.
+    expect(modulos(proposta)).toBe(proposta.dimensionamento.numeroModulos);
+    // A geração é comparada com o que a conta compensa, não com o consumo inteiro: sem aviso falso de geração baixa.
+    expect(proposta.alertas.map(({ codigo }: { codigo: string }) => codigo)).not.toContain('GERACAO_ABAIXO_DO_CONSUMO');
+    // Mais simultaneidade, mais energia consumida na hora, que economiza a tarifa cheia: a fatura chega ao mínimo com
+    // menos geração. De 0,30 para 0,70, o kit passa de 6 para 5 módulos, igual ao dimensionamento.
+    expect([modulos(proposta), modulos(revisada)]).toEqual([6, 5]);
+    expect(modulos(revisada)).toBe(revisada.dimensionamento.numeroModulos);
+  });
+
+  it('trocar o kit refaz a lista; voltar ao kit descarta as edições', async () => {
+    await novaProposta();
+    await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 10 });
+
+    const outroKit = (await comoOperador('patch', '1', { kitId: 2 })).body.proposta;
+    const modulo = outroKit.itens[0];
+    await comoOperador('patch', `1/itens/${modulo.id}`, { quantidade: 20 });
+    const deVolta = (await comoOperador('post', '1/voltar-ao-kit')).body.proposta;
+
+    expect(outroKit.escolhas.kitId).toBe(2);
+    expect(outroKit.itens.map(({ equipamentoId }: { equipamentoId: number }) => equipamentoId)).toEqual([3, 2, 4, 5]);
+    expect(deVolta.itens[0]).toMatchObject({ equipamentoId: 3, origem: 'kit', quantidade: 6 });
+    expect(deVolta.historico.at(-1)).toMatchObject({ tipo: 'voltou_ao_kit' });
+  });
+
+  it('produto desativado depois: o próximo cálculo pede para trocar ou retirar', async () => {
+    await novaProposta();
+    catalogo[3].ativo = false;
+
+    const resposta = await comoOperador('patch', '1', { observacoes: 'x' });
 
     expect(resposta.status).toBe(400);
-    expect(Object.keys(resposta.body.error.fields)).toContain(campo);
+    expect(resposta.body.error.message).toContain('Mão de obra está inativo');
   });
 
-  it('duplicado → 409', async () => {
-    vi.mocked(inserirEquipamento).mockResolvedValue(null);
+  it('orçamento enviado não muda os itens → 409', async () => {
+    await enviada();
 
-    expect((await request(criarApp()).post('/api/admin/equipamentos').set('Cookie', GESTOR).send(MODULO)).status).toBe(409);
+    expect((await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 1 })).body.error.code).toBe('PROPOSTA_CONGELADA');
+    expect((await comoOperador('post', '1/voltar-ao-kit')).body.error.code).toBe('PROPOSTA_CONGELADA');
   });
 
-  it('muda o preço; sem nada para mudar → 400; inexistente → 404', async () => {
-    vi.mocked(atualizarEquipamento).mockImplementation(async (id, mudanca) => (id === 1 ? equipamento({ preco: mudanca.preco }) : undefined));
-    const app = criarApp();
+  it('orçamento enviado responde 409 antes de validar produto, forma de pagamento ou kit', async () => {
+    await enviada();
+    catalogo[4].ativo = false;
+    vi.mocked(buscarFormaDePagamento).mockResolvedValue({ ...FINANCIAMENTO, ativa: false });
 
-    expect((await request(app).patch('/api/admin/equipamentos/1').set('Cookie', GESTOR).send({ preco: 650 })).body.equipamento.preco).toBe(650);
-    expect((await request(app).patch('/api/admin/equipamentos/1').set('Cookie', GESTOR).send({})).status).toBe(400);
-    expect((await request(app).patch('/api/admin/equipamentos/9').set('Cookie', GESTOR).send({ ativo: false })).status).toBe(404);
+    expect((await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 1 })).body.error.code).toBe('PROPOSTA_CONGELADA');
+    expect((await comoOperador('post', '1/condicoes', { formaPagamentoId: FINANCIAMENTO.id })).body.error.code).toBe('PROPOSTA_CONGELADA');
+    expect((await comoOperador('patch', '1', { kitId: 99 })).body.error.code).toBe('PROPOSTA_CONGELADA');
+  });
+
+  it('alterar ou remover item de orçamento enviado → 409, mesmo com item inexistente', async () => {
+    await enviada();
+    const itemId = (await comoOperador('get', '1')).body.proposta.itens[0].id;
+
+    for (const id of [itemId, 999]) {
+      expect((await comoOperador('patch', `1/itens/${id}`, { quantidade: 2 })).body.error.code).toBe('PROPOSTA_CONGELADA');
+      expect((await comoOperador('delete', `1/itens/${id}`)).body.error.code).toBe('PROPOSTA_CONGELADA');
+    }
+  });
+});
+
+describe('mão de obra no documento do cliente', () => {
+  const documentoCom = async (modo: 'item' | 'nos_itens' | 'no_total') => {
+    vi.mocked(buscarConfiguracaoComercial).mockResolvedValue({ ...CONFIGURACAO_INICIAL, maoDeObraNoOrcamento: modo });
+    return (await novaProposta()).body.proposta.documento;
+  };
+  const valores = (documento: { itens: { nome: string; valor: number | null }[] }) => documento.itens.map(({ nome, valor }) => [nome, valor]);
+
+  it('como item: a mão de obra aparece, e cada item leva a margem', async () => {
+    const documento = await documentoCom('item');
+
+    expect(documento).toMatchObject({ maoDeObra: 'item', mostraValores: true });
+    expect(valores(documento)).toEqual([['Fabricante M', 5040], ['Inversor 3 kW', 4200], ['Mão de obra', 2772]]);
+  });
+
+  it('nos itens: a mão de obra some e o valor dela fica rateado entre os outros', async () => {
+    const documento = await documentoCom('nos_itens');
+
+    // 12.012 rateado pelo custo de módulos (4.200) e inversor (3.500).
+    expect(valores(documento)).toEqual([['Fabricante M', 6552], ['Inversor 3 kW', 5460]]);
+  });
+
+  it('o rateio fecha no centavo: a sobra do arredondamento fica no item de maior valor', async () => {
+    vi.mocked(buscarConfiguracaoComercial).mockResolvedValue({ ...CONFIGURACAO_INICIAL, maoDeObraNoOrcamento: 'nos_itens' });
+    await novaProposta();
+
+    const { proposta } = (await comoOperador('post', '1/itens', { equipamentoId: 5, quantidade: 1 })).body;
+
+    // 12.024 rateado por 4.200, 3.500 e 10 dá 6.550,04 + 5.458,37 + 15,60 = 12.024,01 antes do acerto.
+    expect(valores(proposta.documento)).toEqual([['Fabricante M', 6550.03], ['Inversor 3 kW', 5458.37], ['Gancho', 15.6]]);
+    expect(proposta.precos.calculado).toBe(12024);
+  });
+
+  it('no total: a mão de obra some e o documento mostra só as quantidades', async () => {
+    const documento = await documentoCom('no_total');
+
+    expect(documento.mostraValores).toBe(false);
+    expect(valores(documento)).toEqual([['Fabricante M', null], ['Inversor 3 kW', null]]);
+  });
+
+  it('o valor final é o mesmo nos três modos, e o documento nunca traz custo', async () => {
+    const investimentos = [];
+    for (const modo of ['item', 'nos_itens', 'no_total'] as const) {
+      vi.mocked(buscarConfiguracaoComercial).mockResolvedValue({ ...CONFIGURACAO_INICIAL, maoDeObraNoOrcamento: modo });
+      const { proposta } = (await novaProposta()).body;
+      investimentos.push(proposta.investimento);
+      expect(JSON.stringify(proposta.documento)).not.toMatch(/custo|precoUnitario/);
+    }
+
+    expect(investimentos).toEqual([12012, 12012, 12012]);
   });
 });

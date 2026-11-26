@@ -41,10 +41,11 @@ export function lerTributos(conteudo: unknown): Tributos {
 
 export const tributos: Tributos = lerTributos(dados);
 
-// Vale a primeira faixa que comporta o consumo médio (SP: 12% até 200 kWh, 18% acima).
-export function tributosDaUf(uf: string, consumoMedio: Decimal): { icms: Decimal; pis: Decimal; cofins: Decimal; icmsSobreFioB: boolean } {
+// As faixas por consumo são reduções para residência (SP: 12% até 200 kWh, 18% acima): valem só no B1, pela primeira
+// faixa que comporta o consumo médio. Rural (B2) e demais (B3) pagam a alíquota geral, a da última faixa.
+export function tributosDaUf(uf: string, consumoMedio: Decimal, subgrupo: 'B1' | 'B2' | 'B3'): { icms: Decimal; pis: Decimal; cofins: Decimal; icmsSobreFioB: boolean } {
   const daUf = tributos.ufs[uf as Uf];
   if (!daUf) throw new Error(`UF sem tributos cadastrados: ${uf}`);
-  const faixa = daUf.icmsFaixas.find(({ ateKwh }) => ateKwh === null || consumoMedio.lte(ateKwh))!;
+  const faixa = subgrupo === 'B1' ? daUf.icmsFaixas.find(({ ateKwh }) => ateKwh === null || consumoMedio.lte(ateKwh))! : daUf.icmsFaixas.at(-1)!;
   return { icms: faixa.aliquota, pis: tributos.pisCofins.pis, cofins: tributos.pisCofins.cofins, icmsSobreFioB: daUf.icmsSobreFioB };
 }

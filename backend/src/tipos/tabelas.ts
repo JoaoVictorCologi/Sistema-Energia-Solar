@@ -11,6 +11,7 @@ export interface Usuario {
   senha_hash: string;
   papel: Papel;
   ativo: boolean;
+  sessoes_validas_desde: Date | null;
   criado_em: Date;
   atualizado_em: Date;
 }
@@ -139,17 +140,66 @@ export interface Simulacao {
   atualizado_em: Date;
 }
 
-export type TipoDeEquipamento = 'modulo' | 'inversor';
+// Módulo e inversor entram no dimensionamento; material, serviço e mão de obra, só no preço.
+export type TipoDeEquipamento = 'modulo' | 'inversor' | 'material' | 'servico' | 'mao_de_obra';
 
+export interface EspecificacaoDoProduto {
+  nome: string;
+  valor: string;
+}
+
+// Qualquer produto ou serviço do cadastro. Fabricante, modelo e potência são obrigatórios só em módulo e inversor.
 export interface Equipamento {
   id: number;
   tipo: TipoDeEquipamento;
-  fabricante: string;
-  modelo: string;
-  potencia_w: string;
+  codigo: string | null;
+  nome: string;
+  categoria_id: number;
+  fabricante: string | null;
+  modelo: string | null;
+  // Texto livre do cadastro (un, m, rolo, kWp…). fracionavel diz se a quantidade aceita casas decimais.
+  unidade: string;
+  fracionavel: boolean;
+  multiplo_venda: string | null;
+  potencia_w: string | null;
   degradacao_anual: string | null;
+  registro_inmetro: string | null;
+  especificacoes: EspecificacaoDoProduto[];
   preco: string;
   ativo: boolean;
+  criado_em: Date;
+  atualizado_em: Date;
+}
+
+// Mercadológico: departamento (nível 1), categoria (2) e subcategoria (3).
+export interface CategoriaProduto {
+  id: number;
+  pai_id: number | null;
+  nivel: number;
+  nome: string;
+  ativa: boolean;
+  criado_em: Date;
+  atualizado_em: Date;
+}
+
+export interface Kit {
+  id: number;
+  nome: string;
+  descricao: string | null;
+  padrao: boolean;
+  ativo: boolean;
+  criado_em: Date;
+  atualizado_em: Date;
+}
+
+export type BaseDoItemDoKit = 'dimensionamento' | 'por_projeto' | 'por_modulo' | 'por_kwp' | 'por_inversor';
+
+export interface KitItem {
+  id: number;
+  kit_id: number;
+  equipamento_id: number;
+  base: BaseDoItemDoKit;
+  fator: string;
   criado_em: Date;
   atualizado_em: Date;
 }
@@ -184,11 +234,13 @@ export interface MunicipioDistribuidora {
   atualizado_em: Date;
 }
 
+// Como a mão de obra aparece ao cliente: como item, embutida no valor de cada item ou só no total.
+export type MaoDeObraNoOrcamento = 'item' | 'nos_itens' | 'no_total';
+
 export interface ConfiguracaoComercial {
   id: number;
   margem: string;
-  instalacao_por_kwp: string;
-  custo_referencia_por_kwp: string;
+  mao_de_obra_no_orcamento: MaoDeObraNoOrcamento;
   validade_dias: number;
   limite_desconto: string;
   alterado_por: number | null;
@@ -254,6 +306,34 @@ export interface PropostaEvento {
   tipo: string;
   descricao: string;
   justificativa: string | null;
+  criado_em: Date;
+  atualizado_em: Date;
+}
+
+export type NomeDaBandeira = 'verde' | 'amarela' | 'vermelha_p1' | 'vermelha_p2' | 'escassez_hidrica';
+
+export interface BandeiraTarifaria {
+  id: number;
+  // 'AAAA-MM-01'
+  competencia: string;
+  nome: NomeDaBandeira;
+  adicional_rs_kwh: string;
+  importacao_id: number | null;
+  criado_em: Date;
+  atualizado_em: Date;
+}
+
+export type OrigemDoItem = 'kit' | 'manual';
+
+export interface PropostaItem {
+  id: number;
+  proposta_id: number;
+  equipamento_id: number;
+  origem: OrigemDoItem;
+  base: BaseDoItemDoKit | null;
+  fator: string | null;
+  quantidade: string | null;
+  criado_por: number | null;
   criado_em: Date;
   atualizado_em: Date;
 }
