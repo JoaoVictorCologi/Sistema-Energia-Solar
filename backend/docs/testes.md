@@ -84,7 +84,7 @@ const OPERADOR = `sessao=${gerarToken({ id: 2, papel: 'operador' })}`;
 | `bandeiras` | A importação grava cada mês uma vez, a leitura traz os 12 meses mais recentes, e a simulação usa a média |
 | `cadastro` | O kit genérico da migration alimenta a simulação; especificações em JSONB, código único, categoria em uso e troca do kit padrão com o índice único |
 | `consumoMensalAntigo` | A migration que converte o consumo de janeiro a dezembro das simulações antigas não perde nenhum mês, e o `down` volta ao formato antigo |
-| `resetDosDados` | O reset dos dados de usuário deixa o banco igual ao de migrations recém-aplicadas e não toca nos dados de raiz |
+| `resetDosDados` | O reset apaga produtos e kits, devolve mercadológico, configuração comercial e formas de pagamento ao estado de migrations recém-aplicadas e não toca nos dados de raiz. Ao terminar, devolve o banco ao estado de recém-migrado, porque os outros arquivos usam o kit genérico |
 
 Antes de tudo, `prepararBanco.ts` apaga os dados da execução anterior, desfaz todas as migrations e aplica de novo. Assim, o `up` e o `down` de cada migration são conferidos a cada execução.
 

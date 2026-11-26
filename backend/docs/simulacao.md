@@ -60,7 +60,7 @@ A quantidade sobe para o múltiplo de venda do produto; sem ele, para o inteiro,
 
 - **Troca do inversor:** no ano 12, custa o preço do inversor escolhido.
 - **Só para a equipe:** o resultado completo guarda a composição (`composicaoDoInvestimento`). O visitante vê só o valor, com o aviso de que o final vem na proposta.
-- **Sem kit padrão completo:** sem módulo ou inversor ativo, a simulação responde `503 SIMULACAO_INDISPONIVEL`. A API impede que isso aconteça por um cadastro.
+- **Sem kit padrão completo:** sem módulo ou inversor ativo, a simulação responde `503 SIMULACAO_INDISPONIVEL`. A API impede que isso aconteça por um cadastro; depois do `npm run resetar-dados`, que apaga os kits, acontece até a gestão cadastrar um.
 - **Kit inicial:** a migration cria um kit genérico, sem marca e com preços ilustrativos, calibrados para ficar perto de R$ 4.000 por kWp nos sistemas pequenos. Como o projeto e o inversor pesam mais neles, o preço por kWp cai com o tamanho: R$ 3.938 em 3,3 kWp e R$ 3.196 em 16,5 kWp. A gestão troca os produtos e os preços pelo painel.
 
 O orçamento nasce do mesmo kit, ou de outro escolhido pela equipe, e vira uma lista editável ([orcamentos.md](orcamentos.md#lista-de-itens)).

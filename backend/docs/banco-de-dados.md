@@ -69,7 +69,7 @@ Alimentadas pelas cargas e importações ([integracoes-e-importacoes.md](integra
 | Raiz | `municipio`, `irradiacao_municipio`, `distribuidora`, `municipio_distribuidora`, `tarifa`, `bandeira_tarifaria`, `indicador_economico`, `cep_cache`, `importacao` | Cargas e importações das fontes externas. O sistema depende delas para simular |
 | Usuário | `cliente`, `simulacao`, `proposta` e as tabelas dela, `equipamento`, `categoria_produto`, `kit`, `kit_item`, `configuracao_comercial`, `forma_pagamento`, `usuario` | Cadastradas e mudadas pela equipe e pelos visitantes |
 
-Em desenvolvimento, quando uma mudança grande deixaria os dados antigos incoerentes, `npm run resetar-dados -- --confirmar` apaga os dados de usuário e grava de novo os valores iniciais das migrations: mercadológico, kit genérico, configuração comercial e formas de pagamento. Os dados de raiz ficam. Depois, crie o primeiro acesso com `npm run criar-admin`.
+Em desenvolvimento, quando uma mudança grande deixaria os dados antigos incoerentes, `npm run resetar-dados -- --confirmar` apaga os dados de usuário, inclusive produtos e kits, e grava de novo os valores iniciais das migrations para o mercadológico, a configuração comercial e as formas de pagamento. O kit genérico não volta: o banco fica sem produtos, para a equipe cadastrar os reais. Os dados de raiz ficam. Depois, crie o primeiro acesso com `npm run criar-admin` e cadastre um kit padrão completo ([kits](api.md#kits)); sem ele, a simulação responde `503 SIMULACAO_INDISPONIVEL`.
 
 ## Clientes e simulações
 

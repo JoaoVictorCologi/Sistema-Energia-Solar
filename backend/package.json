@@ -20,6 +20,7 @@
     "carregar-atlas": "node --env-file-if-exists=.env scripts/carregar-atlas.ts",
     "importar": "node --env-file-if-exists=.env scripts/importar.ts",
     "dados-demo": "node --env-file-if-exists=.env scripts/dados-demo.ts",
+    "preparar-aula": "node --env-file-if-exists=.env scripts/preparar-aula.ts",
     "resetar-dados": "node --env-file-if-exists=.env scripts/resetar-dados.ts"
   },
   "dependencies": {

@@ -103,17 +103,18 @@ O site roda em `http://localhost:5173`, a partir da pasta `frontend/`, que tem o
 | `npm run carregar-atlas -- <csv>` | Carrega a irradiação do Atlas |
 | `npm run importar -- <tipo>` | Roda uma importação na hora; sem tipo, lista os disponíveis |
 | `npm run dados-demo` | Cria dados fictícios de demonstração |
-| `npm run resetar-dados -- --confirmar` | Apaga os dados de usuário e volta aos valores iniciais, mantendo os dados de raiz |
+| `npm run preparar-aula` | Cria o admin (se não existir) e cadastra produtos, kits realistas e formas de pagamento, sem clientes nem simulações |
+| `npm run resetar-dados -- --confirmar` | Apaga os dados de usuário, inclusive produtos e kits, mantendo os dados de raiz |
 
 ## Dados de demonstração
 
-`npm run dados-demo` cria 8 clientes fictícios, simulações e orçamentos em vários status, orçados pelo kit padrão. Rode depois das cargas, porque ele simula de verdade, e com a forma "À vista" ativa.
+`npm run dados-demo` cria 8 clientes fictícios, simulações e orçamentos em vários status, orçados pelo kit padrão. Rode depois das cargas, porque ele simula de verdade, com a forma "À vista" ativa e um kit padrão completo.
 
 Pode rodar de novo: apaga só o que ele mesmo criou, identificado pelo domínio de e-mail `demo.exemplo.com`. Em produção, recusa-se a rodar sem `--confirmar`.
 
-## Voltar aos dados iniciais
+## Recomeçar os dados de usuário
 
-Em desenvolvimento, depois de uma mudança grande no cadastro ou no orçamento, os dados antigos podem ficar incoerentes. Para recomeçar sem perder as cargas e importações:
+Em desenvolvimento, depois de uma mudança grande no cadastro ou no orçamento, os dados antigos podem ficar incoerentes. Para recomeçar do zero, sem perder as cargas e importações:
 
 ```
 npm run db:migrate
@@ -121,7 +122,7 @@ npm run resetar-dados -- --confirmar
 npm run criar-admin
 ```
 
-O reset apaga clientes, simulações, orçamentos, produtos, kits, mercadológico, configuração comercial, formas de pagamento e usuários, e grava de novo os valores iniciais das migrations. Municípios, irradiação, distribuidoras, tarifas, bandeiras, indicadores e o cache de CEP ficam ([dados de raiz](banco-de-dados.md#dados-de-raiz-e-dados-de-usuário)). Sem `--confirmar`, não apaga nada.
+O reset apaga clientes, simulações, orçamentos, produtos, kits, mercadológico, configuração comercial, formas de pagamento e usuários. Grava de novo os valores iniciais das migrations para o mercadológico, a configuração comercial e as formas de pagamento, mas não o kit genérico: o banco fica sem produtos e sem kits. Até a gestão cadastrar os produtos e um kit padrão completo, a simulação responde `503 SIMULACAO_INDISPONIVEL`, e o `npm run dados-demo` não roda. Municípios, irradiação, distribuidoras, tarifas, bandeiras, indicadores e o cache de CEP ficam ([dados de raiz](banco-de-dados.md#dados-de-raiz-e-dados-de-usuário)). Sem `--confirmar`, não apaga nada.
 
 ## Problemas comuns
 
